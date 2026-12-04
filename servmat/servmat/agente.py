@@ -79,10 +79,15 @@ def validar(payload: dict, os_row: sqlite3.Row, catalogo: dict, contrato_ligado:
     """Devolve (itens limpos, sem_informacao, motivo). Erro de qualquer item recusa a identificação inteira."""
     erros: list[str] = []
     sem_info = bool(payload.get("sem_informacao"))
+    # sem_itens: o relato descreve o serviço, mas não há nada a comprar nem a lançar (ex.: PMOC de rotina com
+    # limpeza e produto bactericida). A OS fica identificada, sem itens, e sai da fila de aprovação.
+    sem_itens = bool(payload.get("sem_itens"))
     motivo = _texto(payload.get("motivo", ""), "motivo", 0, 300, erros, "OS")
     brutos = payload.get("itens")
     if not isinstance(brutos, list):
-        raise ErroIdentificacao(["'itens' precisa ser uma lista (vazia quando sem_informacao)"])
+        raise ErroIdentificacao(["'itens' precisa ser uma lista (vazia quando sem_informacao ou sem_itens)"])
+    if sem_info and sem_itens:
+        raise ErroIdentificacao(["use só um: sem_informacao (relato não descreve o serviço) ou sem_itens (nada a comprar)"])
     if sem_info:
         if brutos:
             erros.append("com sem_informacao = true, 'itens' deve vir vazio")
@@ -91,8 +96,17 @@ def validar(payload: dict, os_row: sqlite3.Row, catalogo: dict, contrato_ligado:
         if erros:
             raise ErroIdentificacao(erros)
         return [], True, motivo
+    if sem_itens:
+        if brutos:
+            erros.append("com sem_itens = true, 'itens' deve vir vazio")
+        if not motivo:
+            erros.append("com sem_itens = true, explique em 'motivo' (ex.: 'PMOC de rotina: limpeza e bactericida')")
+        if erros:
+            raise ErroIdentificacao(erros)
+        return [], False, motivo
     if not brutos:
-        raise ErroIdentificacao(["nenhum item: use sem_informacao = true e 'motivo' quando o relato não descreve material, peça ou serviço"])
+        raise ErroIdentificacao(["nenhum item: use sem_itens = true (serviço sem nada a comprar) ou sem_informacao = true "
+                                 "(relato não descreve o serviço), sempre com 'motivo'"])
     if len(brutos) > MAX_ITENS:
         raise ErroIdentificacao([f"mais de {MAX_ITENS} itens numa OS"])
 
@@ -141,7 +155,9 @@ def validar(payload: dict, os_row: sqlite3.Row, catalogo: dict, contrato_ligado:
 
 def pendentes(conn: sqlite3.Connection, limite: int = 10) -> list[dict]:
     linhas = conn.execute(
-        "SELECT * FROM os WHERE identificacao = 'pendente' ORDER BY coletada_em LIMIT ?", (limite,)).fetchall()
+        # Rodada mais alta primeiro: devolução do Nível 1 e OS reaberta passam à frente das novas.
+        "SELECT * FROM os WHERE identificacao = 'pendente' ORDER BY rodada DESC, coletada_em, os LIMIT ?",
+        (limite,)).fetchall()
     saida = []
     for o in linhas:
         devolucoes = [r["obs"] for r in conn.execute(
@@ -156,6 +172,35 @@ def pendentes(conn: sqlite3.Connection, limite: int = 10) -> list[dict]:
             "devolucoes_do_nivel_1": devolucoes, "ja_registrados": ja,
         })
     return saida
+
+
+def reabrir(conn: sqlite3.Connection, oss: list[str], motivo: str, quem: str) -> dict:
+    """Volta OS já identificadas para a fila do agente, numa rodada nova (ex.: depois de mudar a skill).
+
+    Apaga só as sugestões do agente. OS com decisão humana em algum item, ou já pendente, não é tocada.
+    """
+    motivo = " ".join((motivo or "").split())
+    if not motivo:
+        raise ValueError("explique o motivo da reabertura")
+    reabertas, recusadas = [], {}
+    with banco.Transacao(conn):
+        for os_num in dict.fromkeys(str(x).strip() for x in oss if str(x).strip()):
+            o = conn.execute("SELECT identificacao FROM os WHERE os = ?", (os_num,)).fetchone()
+            if o is None:
+                recusadas[os_num] = "OS não encontrada"
+                continue
+            if o["identificacao"] == "pendente":
+                recusadas[os_num] = "já está pendente"
+                continue
+            if conn.execute("SELECT 1 FROM itens WHERE os = ? AND versao > 1", (os_num,)).fetchone():
+                recusadas[os_num] = "tem decisão humana: use Devolver ao agente no painel"
+                continue
+            n = conn.execute("DELETE FROM itens WHERE os = ?", (os_num,)).rowcount
+            conn.execute("UPDATE os SET identificacao = 'pendente', rodada = rodada + 1, atualizada_em = ? WHERE os = ?",
+                         (banco.agora(), os_num))
+            banco.evento(conn, os_num, "reaberta", quem, obs=motivo, dados={"itens_apagados": n})
+            reabertas.append(os_num)
+    return {"reabertas": reabertas, "recusadas": recusadas}
 
 
 def aplicar(conn: sqlite3.Connection, payload: dict, agente_nome: str, catalogo: dict) -> dict:
@@ -175,7 +220,7 @@ def aplicar(conn: sqlite3.Connection, payload: dict, agente_nome: str, catalogo:
         ligado = conn.execute("SELECT ligado FROM contratos_cliente WHERE cliente = ?", (o["cliente"],)).fetchone()
         itens, sem_info, motivo = validar(payload, o, catalogo, bool(ligado and ligado[0]))
         versao, snapshot = banco.rota_atual(conn)
-        if not versao and not sem_info:
+        if not versao and itens:
             raise Conflito("A rota de aprovação ainda não foi configurada (tela Níveis de aprovação).")
         conn.execute("DELETE FROM itens WHERE os = ? AND fase = 'relatorio'", (os_num,))
         agora = banco.agora()
@@ -203,7 +248,8 @@ def aplicar(conn: sqlite3.Connection, payload: dict, agente_nome: str, catalogo:
                      "VALUES (?,?,?,?,?,?,?)", (chave, os_num, o["relato_hash"], o["rodada"], agente_nome,
                                                 len(itens), agora))
         banco.evento(conn, os_num, "identificacao_agente", agente_nome, obs=motivo,
-                     dados={"itens": len(itens), "sem_informacao": sem_info, "rodada": o["rodada"]})
+                     dados={"itens": len(itens), "sem_informacao": sem_info, "sem_itens": not itens and not sem_info,
+                            "rodada": o["rodada"]})
     return {"os": os_num, "repetida": False, "itens": len(itens), "sem_informacao": sem_info}
 
 
