@@ -11,6 +11,7 @@ python -m servmat historico --desde 2026-02-01 [--ate 2026-11-21] [--clientes HG
 python -m servmat catalogo [--cliente HGG] [--aprovar N] [--saida arquivo.json]
   lista as propostas de catálogo do agente; --aprovar N passa a proposta N para o agente de identificação
 python -m servmat ensaio [--forcar]                 as 11 OS do esboço como pendentes (sem itens), para testar a skill
+python -m servmat reabrir --os N,N --motivo "..."   volta OS identificadas para o agente (rodada nova, sem decisão humana)
 python -m servmat ensaio --do-historico 10 [--cliente CAMIL]   OS do histórico como pendentes
 """
 from __future__ import annotations
@@ -22,7 +23,7 @@ import json
 import os
 import sys
 
-from . import auth, banco, coleta, historico, seed
+from . import agente, auth, banco, coleta, historico, seed
 from .central import Central
 from .config import carregar
 
@@ -53,6 +54,10 @@ def main(argv: list[str] | None = None) -> int:
     e.add_argument("--forcar", action="store_true")
     e.add_argument("--do-historico", type=int, default=0)
     e.add_argument("--cliente")
+    r = sub.add_parser("reabrir")
+    r.add_argument("--os", required=True, help="números das OS separados por vírgula")
+    r.add_argument("--motivo", required=True)
+    r.add_argument("--por", default="admin", help="quem reabre (fica na trilha)")
     a = p.parse_args(argv)
 
     cfg = carregar()
@@ -111,6 +116,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"ensaio: {len(lista)} OS do histórico na fila como pendentes")
         else:
             print(f"ensaio: {seed.ensaio(conn, a.forcar)} OS do esboço na fila como pendentes")
+        return 0
+    if a.cmd == "reabrir":
+        print(json.dumps(agente.reabrir(conn, a.os.split(","), a.motivo, a.por), ensure_ascii=False))
         return 0
     if a.cmd == "coleta":
         rel = coleta.coletar(conn, Central(cfg.central_url, cfg.central_token), cfg.coleta_cfg())

@@ -155,7 +155,9 @@ def validar(payload: dict, os_row: sqlite3.Row, catalogo: dict, contrato_ligado:
 
 def pendentes(conn: sqlite3.Connection, limite: int = 10) -> list[dict]:
     linhas = conn.execute(
-        "SELECT * FROM os WHERE identificacao = 'pendente' ORDER BY coletada_em LIMIT ?", (limite,)).fetchall()
+        # Rodada mais alta primeiro: devolução do Nível 1 e OS reaberta passam à frente das novas.
+        "SELECT * FROM os WHERE identificacao = 'pendente' ORDER BY rodada DESC, coletada_em, os LIMIT ?",
+        (limite,)).fetchall()
     saida = []
     for o in linhas:
         devolucoes = [r["obs"] for r in conn.execute(
@@ -170,6 +172,35 @@ def pendentes(conn: sqlite3.Connection, limite: int = 10) -> list[dict]:
             "devolucoes_do_nivel_1": devolucoes, "ja_registrados": ja,
         })
     return saida
+
+
+def reabrir(conn: sqlite3.Connection, oss: list[str], motivo: str, quem: str) -> dict:
+    """Volta OS já identificadas para a fila do agente, numa rodada nova (ex.: depois de mudar a skill).
+
+    Apaga só as sugestões do agente. OS com decisão humana em algum item, ou já pendente, não é tocada.
+    """
+    motivo = " ".join((motivo or "").split())
+    if not motivo:
+        raise ValueError("explique o motivo da reabertura")
+    reabertas, recusadas = [], {}
+    with banco.Transacao(conn):
+        for os_num in dict.fromkeys(str(x).strip() for x in oss if str(x).strip()):
+            o = conn.execute("SELECT identificacao FROM os WHERE os = ?", (os_num,)).fetchone()
+            if o is None:
+                recusadas[os_num] = "OS não encontrada"
+                continue
+            if o["identificacao"] == "pendente":
+                recusadas[os_num] = "já está pendente"
+                continue
+            if conn.execute("SELECT 1 FROM itens WHERE os = ? AND versao > 1", (os_num,)).fetchone():
+                recusadas[os_num] = "tem decisão humana: use Devolver ao agente no painel"
+                continue
+            n = conn.execute("DELETE FROM itens WHERE os = ?", (os_num,)).rowcount
+            conn.execute("UPDATE os SET identificacao = 'pendente', rodada = rodada + 1, atualizada_em = ? WHERE os = ?",
+                         (banco.agora(), os_num))
+            banco.evento(conn, os_num, "reaberta", quem, obs=motivo, dados={"itens_apagados": n})
+            reabertas.append(os_num)
+    return {"reabertas": reabertas, "recusadas": recusadas}
 
 
 def aplicar(conn: sqlite3.Connection, payload: dict, agente_nome: str, catalogo: dict) -> dict:
