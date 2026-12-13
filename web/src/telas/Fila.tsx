@@ -208,9 +208,10 @@ export function Fila({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) {
           </section>
 
           {mostrarDetalhe && sel && svSel && (
-            <Detalhe s={svSel} x={sel} eu={eu} obs={obs} setObs={setObs} erro={erroAcao} ocupado={ocupado}
+            <Detalhe key={`${sel.id}-${sel.versao}`} s={svSel} x={sel} eu={eu} obs={obs} setObs={setObs} erro={erroAcao} ocupado={ocupado}
               aoOcultar={() => setMostrarDetalhe(false)}
               aoDecidir={(a) => acao(() => api.decidir(sel.id, a, obs, sel.versao))}
+              aoMigrarRota={() => acao(() => api.migrarRota(sel.id, sel.versao))}
               aoReclassificar={(c) => acao(() => api.reclassificar(sel.id, c, sel.versao))} />
           )}
         </div>
@@ -298,9 +299,11 @@ function LinhaServico(p: {
 
 function Detalhe(p: {
   s: Servico; x: Item; eu: Usuario; obs: string; setObs: (v: string) => void; erro: string; ocupado: boolean;
-  aoOcultar: () => void; aoDecidir: (a: "aprovar" | "devolver" | "reprovar") => void; aoReclassificar: (c: string) => void;
+  aoOcultar: () => void; aoDecidir: (a: "aprovar" | "devolver" | "reprovar") => void; aoReclassificar: (c: string) => void; aoMigrarRota: () => void;
 }) {
   const { s, x, eu } = p;
+  const [confirmarRota, setConfirmarRota] = useState(false);
+  const podeMigrar = eu.admin && x.pode_migrar_rota;
   const pos = s.itens.findIndex((i) => i.id === x.id) + 1;
   const podeAgir = x.minha_vez;
   const ehN1 = x.pode_reclassificar;
@@ -377,6 +380,19 @@ function Detalhe(p: {
         ))}
       </div>
 
+      {podeMigrar && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8, alignItems: "flex-start" }}>
+          {confirmarRota ? <>
+            <span className="aviso">O item volta ao primeiro nível da rota atual e precisa ser aprovado de novo. O histórico anterior será preservado.</span>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              <button type="button" className="btn" disabled={p.ocupado} onClick={p.aoMigrarRota}>Confirmar troca de rota</button>
+              <button type="button" className="btn fino" disabled={p.ocupado} onClick={() => setConfirmarRota(false)}>Cancelar</button>
+            </div>
+          </> : <button type="button" className="btn" disabled={p.ocupado} onClick={() => setConfirmarRota(true)}>Passar para a rota atual</button>}
+        </div>
+      )}
+      {p.erro && <span className="aviso" role="alert">▲ {p.erro}</span>}
+
       {podeAgir ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 10, paddingTop: 4 }}>
           <span style={{ fontWeight: 700 }}>Decisão do {x.fase_nome} · {eu.nome}</span>
@@ -386,7 +402,6 @@ function Detalhe(p: {
             <textarea id="d-obs" rows={3} value={p.obs} placeholder="Escreva o motivo ou a correção" onChange={(e) => p.setObs(e.target.value)} />
           </div>
           {bloqueado && <span className="aviso">▲ Escolha entre Contrato HGG e Pedido de compra antes de confirmar.</span>}
-          {p.erro && <span className="aviso" role="alert">▲ {p.erro}</span>}
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
             <button type="button" className="btn cheio" style={{ flex: "1 1 150px" }} disabled={bloqueado || p.ocupado} onClick={() => p.aoDecidir("aprovar")}>
               {ehN1 ? "Confirmar sugestão" : "Aprovar"}

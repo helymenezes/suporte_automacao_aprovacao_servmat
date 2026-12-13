@@ -20,7 +20,7 @@ function envioTxt(e: Envio | null, aguardando: boolean): { cima: string; baixo?:
   switch (e.estado) {
     case "ENVIADO": return { cima: "● Enviada", baixo: `${quando(e.em)} · ${e.destino} · recibo ${e.recibo.slice(-10)}`, cor: "var(--ok)" };
     case "SIMULADO": return { cima: "● Simulada", baixo: `${quando(e.em)} · piloto, nada saiu`, cor: "var(--info)" };
-    case "INCERTO": return { cima: "▲ Incerta", baixo: "A conexão caiu: confira no WhatsApp", cor: "var(--atencao)" };
+    case "INCERTO": return { cima: "▲ Incerta", baixo: "Sem confirmação de entrega: confira no WhatsApp", cor: "var(--atencao)" };
     case "FALHOU": return { cima: "▼ Falhou", baixo: e.motivo, cor: "var(--erro)" };
     default: return { cima: "Enviando…", cor: "var(--sub)" };
   }
@@ -60,7 +60,10 @@ export function Pedido({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) {
 
   async function acao(fn: () => Promise<unknown>) {
     setOcupado(true); setErro("");
-    try { await fn(); await carregar(); } catch (e) { setErro(e instanceof Error ? e.message : "Falha."); } finally { setOcupado(false); }
+    try { await fn(); await carregar(); } catch (e) {
+      setErro(e instanceof Error ? e.message : "Falha.");
+      if (e instanceof ErroApi && e.status === 409) await carregar();
+    } finally { setOcupado(false); }
   }
 
   const linhas = (dados?.linhas ?? []).filter((l) => !filtro || l.grupo === filtro);
@@ -140,13 +143,19 @@ function LinhaPed(p: {
   const escopo = l.itens.map((i) => `${i.qtd}${i.presumida ? " (presumida)" : ""}`).join(" + ");
   const nomes = l.itens.map((i) => i.item).join(", ");
   const solic = envioTxt(l.solicitacao, l.aguardando);
+  const incertos = l.confere_envios ?? [
+    ...(l.solicitacao?.estado === "INCERTO" ? [{ ...l.solicitacao, acao: "solicitacao" as const }] : []),
+    ...(l.cobranca?.estado === "INCERTO" ? [{ ...l.cobranca, acao: "cobranca" as const }] : []),
+  ];
+  const podeSolicitar = l.pode_solicitar && !l.solicitacao_legada_sem_escopo && !incertos.some((e) => e.acao === "solicitacao");
+  const podeCobrar = l.pode_cobrar && !incertos.some((e) => e.acao === "cobranca");
   const vinc = VINCULO[l.vinculo];
   const cli = l.tipo === "contrato" ? CELSO[l.celso] : ACEITE[l.aceite];
   const cob = l.tipo === "contrato"
     ? { cima: l.grupo === "cobs" ? "● Faturamento" : "—", baixo: "Envio ao faturamento após a autorização de Celso", cor: l.grupo === "cobs" ? "var(--ok)" : "var(--sub)" }
     : envioTxt(l.cobranca, false);
   return (
-    <div style={{ borderTop: "1px solid var(--linha)", background: l.pode_cobrar ? "#eef8f1" : "#fff" }}>
+    <div style={{ borderTop: "1px solid var(--linha)", background: podeCobrar ? "#eef8f1" : "#fff" }}>
       <div className="linha-ped">
         <span style={{ display: "flex", flexDirection: "column" }}>
           <a href="/" className="num" style={{ fontWeight: 700 }}>{l.os}</a>
@@ -158,12 +167,11 @@ function LinhaPed(p: {
         </span>
         <span style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
           <Duas {...solic} />
-          {p.adm && l.pode_solicitar && (
+          {p.adm && podeSolicitar && (
             <button type="button" className="btn peq" disabled={p.ocupado} onClick={p.aoSolicitar}>
               {l.solicitacao?.estado === "FALHOU" ? "Tentar de novo" : "Solicitar ao orçamentista"}
             </button>
           )}
-          {p.adm && l.solicitacao?.estado === "INCERTO" && <Conferir id={l.solicitacao.id} {...p} />}
         </span>
         <Duas cima={vinc ? `${vinc[0]}${l.vinculo === "vinculado" && l.pedido_num ? ` ${l.pedido_num}` : ""}` : (l.grupo === "vinc" ? "▲ Vínculo a conferir" : "—")}
           baixo={l.grupo === "vinc" && l.todos_aplicados && !l.vinculo ? "Peça já aplicada: pode existir Pedido" : (l.vinculo !== "vinculado" ? l.pedido_num : "")}
@@ -172,17 +180,36 @@ function LinhaPed(p: {
         <Duas cima={EXEC[l.execucao] ?? "—"} baixo={l.todos_aplicados ? "Na visita de origem" : l.execucao_meta}
           cor={l.execucao === "concluida" ? "var(--ok)" : "var(--sub)"} />
         <span style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
-          {p.adm && l.pode_cobrar ? (
+          {p.adm && podeCobrar ? (
             <button type="button" className="btn" style={{ borderWidth: 2, borderColor: "var(--ok)", color: "var(--ok)" }}
               disabled={p.ocupado} onClick={p.aoCobrar}>Solicitar cobrança ao orçamentista</button>
           ) : <Duas {...cob} />}
-          {p.adm && l.cobranca?.estado === "INCERTO" && <Conferir id={l.cobranca.id} {...p} />}
         </span>
         <span style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
           <span className="num" style={{ fontWeight: 700 }}>{l.nf || "—"}</span>
           {p.adm && <button type="button" className="btn sem-borda peq" style={{ padding: 0 }} aria-expanded={p.aberta} onClick={p.aoAbrir}>Registrar</button>}
         </span>
       </div>
+      {l.solicitacao_legada_sem_escopo && (
+        <p className="aviso" style={{ margin: "4px 16px 12px" }}>
+          Solicitação antiga sem vínculo aos itens. Confira o envio anterior antes de complementar.
+        </p>
+      )}
+      {incertos.length > 0 && (
+        <section aria-label={`Envios a conferir da OS ${l.os}`} style={{ padding: "0 16px 12px" }}>
+          <p className="aviso" style={{ margin: "4px 0" }}>Envios a conferir. Verifique no WhatsApp antes de marcar; nenhum será reenviado automaticamente.</p>
+          <ul style={{ margin: "4px 0", paddingLeft: 20 }}>
+            {incertos.map((e) => (
+              <li key={e.id} style={{ marginBottom: 6 }}>
+                <span><strong id={`envio-acao-${e.id}`}>{e.acao === "solicitacao" ? "Solicitação de orçamento" : "Cobrança"} #{e.id}</strong>
+                  {e.em && ` · ${quando(e.em)}`}
+                  {e.destino && ` · ${e.destino}`}</span>
+                {p.adm && <Conferir id={e.id} {...p} />}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {p.aberta && <Registro l={l} ocupado={p.ocupado} aoSalvar={p.aoRegistrar} aoFechar={p.aoAbrir} />}
     </div>
   );
@@ -191,8 +218,8 @@ function LinhaPed(p: {
 function Conferir({ id, ocupado, aoConferir }: { id: number; ocupado: boolean; aoConferir: (id: number, d: "entregue" | "nao_entregue") => void }) {
   return (
     <span style={{ display: "flex", gap: 6 }}>
-      <button type="button" className="btn peq" disabled={ocupado} onClick={() => aoConferir(id, "entregue")}>Chegou</button>
-      <button type="button" className="btn fino peq" disabled={ocupado} onClick={() => aoConferir(id, "nao_entregue")}>Não chegou</button>
+      <button type="button" className="btn peq" disabled={ocupado} aria-describedby={`envio-acao-${id}`} onClick={() => aoConferir(id, "entregue")}>Chegou</button>
+      <button type="button" className="btn fino peq" disabled={ocupado} aria-describedby={`envio-acao-${id}`} onClick={() => aoConferir(id, "nao_entregue")}>Não chegou</button>
     </span>
   );
 }

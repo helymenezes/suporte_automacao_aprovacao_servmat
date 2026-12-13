@@ -27,10 +27,11 @@ Variáveis exigidas no ambiente (cofre do OpenClaw): `SERVMAT_URL` e `SERVMAT_AG
 2. Rode `$S catalogo` uma vez. Se ele trouxer `uso.<CLIENTE>` (catálogo de uso aprovado pelo Hely), use o `nome`
    de lá sempre que o item do relato for o mesmo (confira os `sinonimos`). Item novo, fora da lista, continua valendo.
 3. Para **cada** OS da lista, leia `relato` e `utilizou` (resposta do campo "Utilizou peça" do Auvo) e monte o JSON
-   abaixo. Se a OS tiver `devolucoes_do_nivel_1`, é uma **correção pedida pelo Hely**: leia o motivo e corrija só o
-   que ele pediu. Não repita itens que já estão em `ja_registrados`.
+   abaixo. Se a OS tiver `devolucoes_do_nivel_1`, é uma **correção pedida pelo Hely**: leia **todos** os motivos e
+   corrija só os pontos devolvidos. Não repita itens que já estão em `ja_registrados`.
 4. Grave o JSON num arquivo temporário e rode `$S enviar <arquivo>`. Se voltar erro 422, leia `erros`, corrija e
-   envie de novo (no máximo 2 tentativas por OS). Se voltar 409, pule a OS: ela mudou e volta na próxima rodada.
+   envie de novo (no máximo 2 tentativas por OS). Se voltar 409, não reenvie o arquivo antigo: a OS ou a rodada mudou.
+   Leia a nova pendência no próximo ciclo.
 5. No fim, responda um resumo curto: quantas OS enviadas, quantos itens, quais OS ficaram com erro e por quê.
 
 ## Formato do envio (uma OS por arquivo)
@@ -38,6 +39,8 @@ Variáveis exigidas no ambiente (cofre do OpenClaw): `SERVMAT_URL` e `SERVMAT_AG
 ```json
 {
   "os": "71741916",
+  "rodada": 1,
+  "devolucao_versao": 0,
   "relato_hash": "<copie exatamente o relato_hash recebido>",
   "itens": [
     {
@@ -61,6 +64,10 @@ Variáveis exigidas no ambiente (cofre do OpenClaw): `SERVMAT_URL` e `SERVMAT_AG
 ```
 
 Campos:
+- `rodada`: copie o inteiro recebido em `pendentes` para essa OS (o exemplo mostra a primeira rodada).
+  Não estime nem incremente esse número.
+- `devolucao_versao`: copie também a revisão de devoluções recebida para a OS, mesmo quando for `0`.
+  Se o painel retornar uma revisão nova, releia todos os motivos antes de enviar outra identificação.
 - `natureza`: `Peça`, `Material` (solda, isolamento, filtro de ar, fluido) ou `Serviço` (rebobinar, recondicionar).
 - `situacao`:
   - `Aplicado`: o relato diz que **foi feito** ("foi trocado", "substituído por", "instalado um novo").
@@ -76,7 +83,9 @@ Campos:
   - `A definir`: quando há mais de um item possível ou falta dado (ex.: tipo da máquina). Diga o que falta em `contrato_obs`.
 - `conf`: `Alta` (item e quantidade escritos), `Média` (item claro, quantidade ou modelo deduzidos), `Baixa` (dúvida real).
 - `evidencia`: **copie** o trecho do relato (ou do campo "Utilizou peça") que prova o item. O servidor recusa
-  evidência que não está no texto. Nunca invente item que não aparece no relato.
+  evidência que não está no texto. Use um trecho contínuo de uma das duas fontes, com pelo menos duas palavras ou
+  12 caracteres após normalização. Inclua uma palavra do nome do item (não basta repetir número ou conector
+  como "de" ou "com"). "Óleo" ou "gás" sozinhos não bastam. Nunca invente item que não aparece no relato.
 - `val_ok` / `val_txt`: coerência entre o relato e o campo "Utilizou peça". Campo "Nao" com relato de troca é
   **divergência** (`val_ok: false`). Necessidade futura com campo "Nao" é coerente.
 
