@@ -37,6 +37,7 @@ export interface Item {
   nivel_papel: string;
   minha_vez: boolean;
   pode_reclassificar: boolean;
+  pode_migrar_rota?: boolean;
   reprovado_em: string | null;
   versao: number;
   sugerido_por: string;
@@ -94,6 +95,10 @@ export interface Envio {
   destino: string;
 }
 
+export interface EnvioIncerto extends Envio {
+  acao: "solicitacao" | "cobranca";
+}
+
 export interface LinhaPedido {
   os: string;
   tipo: "compra" | "contrato";
@@ -118,6 +123,7 @@ export interface LinhaPedido {
   pode_solicitar: boolean;
   pode_cobrar: boolean;
   incertos: number[];
+  confere_envios?: EnvioIncerto[];
 }
 
 export interface Pedidos {

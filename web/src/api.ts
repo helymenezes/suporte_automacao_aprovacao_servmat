@@ -41,6 +41,8 @@ export const api = {
     chamar<{ fase: string; fase_nome: string }>(`/api/itens/${id}/decisao`, "POST", { acao, obs, versao, audio_id }),
   reclassificar: (id: number, cls: string, versao: number) =>
     chamar<{ cls: string }>(`/api/itens/${id}/classificacao`, "POST", { cls, versao }),
+  migrarRota: (id: number, versao: number) =>
+    chamar<{ fase: string; fase_nome: string }>(`/api/itens/${id}/rota-atual`, "POST", { versao }),
   linkAuvo: (os: string) => `/api/os/${encodeURIComponent(os)}/auvo`,
   enviarAudio: async (id: number, blob: Blob) =>
     tratar<{ id: string; transcricao: string; transcrito: boolean; transcricao_ligada: boolean }>(
@@ -55,10 +57,10 @@ export const api = {
       contratos,
     }),
   pedidos: () => chamar<Pedidos>("/api/pedidos"),
-  solicitar: (os: string, tipo: string) => chamar<Envio>(`/api/pedidos/${os}/${tipo}/solicitar`, "POST", {}),
-  cobrar: (os: string, tipo: string) => chamar<Envio>(`/api/pedidos/${os}/${tipo}/cobranca`, "POST", {}),
+  solicitar: (os: string, tipo: string) => chamar<Envio>(`/api/pedidos/${encodeURIComponent(os)}/${encodeURIComponent(tipo)}/solicitar`, "POST", {}),
+  cobrar: (os: string, tipo: string) => chamar<Envio>(`/api/pedidos/${encodeURIComponent(os)}/${encodeURIComponent(tipo)}/cobranca`, "POST", {}),
   registrar: (os: string, tipo: string, campos: Record<string, string>) =>
-    chamar<{ ok: boolean }>(`/api/pedidos/${os}/${tipo}/registro`, "POST", { campos }),
+    chamar<{ ok: boolean }>(`/api/pedidos/${encodeURIComponent(os)}/${encodeURIComponent(tipo)}/registro`, "POST", { campos }),
   conferirEnvio: (id: number, decisao: "entregue" | "nao_entregue") =>
     chamar<Envio>(`/api/envios/${id}/conferir`, "POST", { decisao }),
 };
