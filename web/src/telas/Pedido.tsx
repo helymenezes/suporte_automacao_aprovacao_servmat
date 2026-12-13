@@ -147,7 +147,7 @@ function LinhaPed(p: {
     ...(l.solicitacao?.estado === "INCERTO" ? [{ ...l.solicitacao, acao: "solicitacao" as const }] : []),
     ...(l.cobranca?.estado === "INCERTO" ? [{ ...l.cobranca, acao: "cobranca" as const }] : []),
   ];
-  const podeSolicitar = l.pode_solicitar && !incertos.some((e) => e.acao === "solicitacao");
+  const podeSolicitar = l.pode_solicitar && !l.solicitacao_legada_sem_escopo && !incertos.some((e) => e.acao === "solicitacao");
   const podeCobrar = l.pode_cobrar && !incertos.some((e) => e.acao === "cobranca");
   const vinc = VINCULO[l.vinculo];
   const cli = l.tipo === "contrato" ? CELSO[l.celso] : ACEITE[l.aceite];
@@ -190,6 +190,11 @@ function LinhaPed(p: {
           {p.adm && <button type="button" className="btn sem-borda peq" style={{ padding: 0 }} aria-expanded={p.aberta} onClick={p.aoAbrir}>Registrar</button>}
         </span>
       </div>
+      {l.solicitacao_legada_sem_escopo && (
+        <p className="aviso" style={{ margin: "4px 16px 12px" }}>
+          Solicitação antiga sem vínculo aos itens. Confira o envio anterior antes de complementar.
+        </p>
+      )}
       {incertos.length > 0 && (
         <section aria-label={`Envios a conferir da OS ${l.os}`} style={{ padding: "0 16px 12px" }}>
           <p className="aviso" style={{ margin: "4px 0" }}>Envios a conferir. Verifique no WhatsApp antes de marcar; nenhum será reenviado automaticamente.</p>

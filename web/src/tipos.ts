@@ -124,6 +124,7 @@ export interface LinhaPedido {
   pode_cobrar: boolean;
   incertos: number[];
   confere_envios?: EnvioIncerto[];
+  solicitacao_legada_sem_escopo?: boolean;
 }
 
 export interface Pedidos {
