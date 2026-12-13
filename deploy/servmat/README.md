@@ -18,8 +18,8 @@ Entregue **sem nada ligado**: o contêiner sobe, mas as agendas do OpenClaw só 
   `urllib` com erro 1010): `SERVMAT_CENTRAL_URL=http://central-otp-test-gateway-1:8080` e
   `SERVMAT_CENTRAL_HOST=login.hyperthinking.digital` (o gateway escolhe o site pelo nome). O token é o
   `LEITURA_TOKEN` da central, que só vale para `GET /api/auvo/*`; o `PROPOSAL_TOKEN` do robô não é usado.
-- **S-03 · Catálogo:** trocar `servmat/config/catalogo.json` pelo `itens.json` completo do contrato HGG (64 itens) e
-  tirar o `_incompleto`.
+- **S-03 · Catálogo:** trocar `servmat/config/catalogo.json` pelo `itens.json` validado do contrato HGG e tirar o
+  `_incompleto` apenas após confirmar conteúdo e quantidade. Não presuma 39 ou 64 itens.
 - **S-05 · WhatsApp:** decidir a instância WAHA e o número que falam com o orçamentista. Confirme que o endereço é alcançável pelo contêiner (loopback não aponta para o host). Pode ser a dedicada do
   fechamento-os ou uma nova, como na D-07. Confira o número do orçamentista. Ligar `SERVMAT_ENVIO_REAL=1` só depois
   de uma mensagem de teste.
@@ -31,9 +31,14 @@ Entregue **sem nada ligado**: o contêiner sobe, mas as agendas do OpenClaw só 
 
 ## Subir (somente após aprovação de implantação)
 
+Se já houver instalação, faça o backup validado do banco e preserve a configuração vigente antes de alterar
+qualquer arquivo. Não substitua o `.env` existente pelo exemplo.
+
 ```bash
 sudo install -d -m 0700 -o 1000 -g 1000 /opt/servmat/dados /opt/servmat/backups
-cp deploy/servmat/.env.example /opt/servmat/.env && chmod 600 /opt/servmat/.env   # preencher os segredos
+if [ ! -e /opt/servmat/.env ]; then
+  install -m 0600 deploy/servmat/.env.example /opt/servmat/.env  # preencher os segredos
+fi
 export SERVMAT_HOST_DIR=/opt/servmat
 export SERVMAT_SHARED_NETWORK=ia-stack_default  # valor confirmado no checklist, não crie outra rede aqui
 docker network inspect "$SERVMAT_SHARED_NETWORK" --format '{{range .Containers}}{{println .Name}}{{end}}'
@@ -100,5 +105,6 @@ antigos; pare só o ServMat e preserve os arquivos atuais em backup antes de uma
 
 ## Voltar atrás
 
-`docker compose -f deploy/servmat/docker-compose.yml down` e apagar as duas agendas. O banco fica em
+Após aprovação, desative só as agendas do ServMat (preserve as definições) e pare só o projeto
+ServMat com `docker compose -f deploy/servmat/docker-compose.yml down`. O banco fica em
 `/opt/servmat/dados/servmat.sqlite` e os snapshots locais em `/opt/servmat/backups`. Nenhum envio ao MEGA é ativado.
