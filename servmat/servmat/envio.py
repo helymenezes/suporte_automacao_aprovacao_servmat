@@ -10,6 +10,7 @@ Mensagens ao orçamentista pelo WhatsApp (WAHA dedicado, como no fechamento-os).
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import socket
@@ -18,11 +19,16 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Callable
 
-from . import banco
+from . import banco, regras
 
 Transporte = Callable[[str, str, dict, bytes | None], tuple[int, bytes]]
+
+
+class SemItensParaEnvio(ValueError):
+    pass
 
 
 class FalhaEnvio(Exception):
@@ -124,19 +130,74 @@ def texto_cobranca(o: sqlite3.Row, itens: list[sqlite3.Row], p: sqlite3.Row | No
             "\n\nServiço executado. Favor seguir com a cobrança.")
 
 
-def solicitar(conn: sqlite3.Connection, cfg: ConfigEnvio, os_num: str, tipo: str, acao: str, quem: str,
-              texto: str, waha: Waha | None = None, rodada: int = 1) -> sqlite3.Row:
-    """Enfileira e envia uma mensagem. Repetir o pedido devolve o envio existente (não duplica)."""
-    chave = f"{acao}:{os_num}:{tipo}:{rodada}"
-    agora = banco.agora()
+def expirar_pendentes(conn: sqlite3.Connection) -> int:
+    """Converte uma tentativa abandonada em pendência humana, sem tentar enviá-la de novo."""
+    limite = (datetime.fromisoformat(banco.agora()) - timedelta(minutes=5)).isoformat(timespec="seconds")
+    where = "estado = 'PENDENTE' AND julianday(atualizado_em) < julianday(?)"
+    if conn.execute(f"SELECT 1 FROM envios WHERE {where} LIMIT 1", (limite,)).fetchone() is None:
+        return 0
     with banco.Transacao(conn):
+        presos = conn.execute(f"SELECT id, os FROM envios WHERE {where}", (limite,)).fetchall()
+        for e in presos:
+            conn.execute("UPDATE envios SET estado = 'INCERTO', atualizado_em = ?, motivo = ? WHERE id = ?",
+                         (banco.agora(), "Envio sem confirmação após cinco minutos; confira no WhatsApp.", e["id"]))
+            banco.evento(conn, e["os"], "envio_expirado", "sistema", de="PENDENTE", para="INCERTO",
+                         dados={"envio": e["id"]})
+    return len(presos)
+
+
+def itens_nao_enviados(itens: list, anteriores: list) -> list:
+    """Nunca incluir itens já enviados. Sem escopo histórico comprovado, não presumir cobertura."""
+    enviados = [e for e in anteriores if e["acao"] == "solicitacao" and e["estado"] in ("ENVIADO", "SIMULADO")]
+    if solicitacao_legada(anteriores):
+        return []
+    geracoes = {g for e in enviados for g in json.loads(e["itens_geracoes"])}
+    return [it for it in itens if it["geracao_envio"] not in geracoes and it["fase"] in ("whats", "pedido", "fim")]
+
+
+def solicitacao_legada(anteriores: list) -> bool:
+    return any(e["acao"] == "solicitacao" and e["estado"] in ("ENVIADO", "SIMULADO")
+               and not json.loads(e["itens_geracoes"]) for e in anteriores)
+
+
+def solicitar(conn: sqlite3.Connection, cfg: ConfigEnvio, os_num: str, tipo: str, acao: str, quem: str,
+              texto: str | None, waha: Waha | None = None, rodada: int = 1) -> sqlite3.Row:
+    """Quando texto é None, monta a solicitação e reivindica seus itens sob o mesmo bloqueio."""
+    agora = banco.agora()
+    expirar_pendentes(conn)
+    with banco.Transacao(conn):
+        chave = f"{acao}:{os_num}:{tipo}:{rodada}"
+        ids, geracoes = [], []
+        if texto is None:
+            anteriores = conn.execute("SELECT * FROM envios WHERE os = ? AND tipo = ? AND acao = ? ORDER BY id",
+                                       (os_num, tipo, acao)).fetchall()
+            if any(e["estado"] in ("PENDENTE", "INCERTO") for e in anteriores):
+                raise SemItensParaEnvio("Há um envio desta OS que precisa de confirmação antes de nova tentativa.")
+            o = conn.execute("SELECT * FROM os WHERE os = ?", (os_num,)).fetchone()
+            itens = [it for it in conn.execute("SELECT * FROM itens WHERE os = ? AND fase != 'reprovado' "
+                                               "AND natureza != 'Não identificado' ORDER BY id", (os_num,))
+                     if ("contrato" if it["cls"] == regras.CONTRATO else "compra") == tipo]
+            candidatos = itens_nao_enviados(itens, anteriores)
+            if o is None or not candidatos or any(it["fase"] in ("relatorio", "nivel") for it in itens):
+                raise SemItensParaEnvio("Não há novos itens aprovados para enviar nesta linha.")
+            novo_pedido = conn.execute("SELECT vinculo FROM pedidos WHERE os = ? AND tipo = ?",
+                                       (os_num, tipo)).fetchone()
+            if novo_pedido and novo_pedido[0] == "vinculado" and not any(
+                    e["estado"] in ("ENVIADO", "SIMULADO") for e in anteriores):
+                raise SemItensParaEnvio("A solicitação inicial já está vinculada a um Pedido.")
+            ids = [it["id"] for it in candidatos]
+            geracoes = sorted(it["geracao_envio"] for it in candidatos)
+            digest = hashlib.sha256(json.dumps(geracoes, separators=(",", ":")).encode()).hexdigest()
+            chave = f"{acao}:{os_num}:{tipo}:itens:{digest}"
+            texto = texto_solicitacao(o, candidatos, tipo)
         e = conn.execute("SELECT * FROM envios WHERE chave = ?", (chave,)).fetchone()
         if e is not None and e["estado"] in ("ENVIADO", "SIMULADO", "INCERTO", "PENDENTE"):
             return e
         if e is None:
-            conn.execute("INSERT INTO envios (chave, os, tipo, acao, destino, texto, estado, quem, criado_em, "
-                         "atualizado_em) VALUES (?,?,?,?,?,?, 'PENDENTE', ?,?,?)",
-                         (chave, os_num, tipo, acao, cfg.nome_destino or "orçamentista", texto, quem, agora, agora))
+            conn.execute("INSERT INTO envios (chave, os, tipo, acao, destino, texto, estado, itens_ids, itens_geracoes, "
+                         "quem, criado_em, atualizado_em) VALUES (?,?,?,?,?,?, 'PENDENTE', ?,?,?,?,?)",
+                         (chave, os_num, tipo, acao, cfg.nome_destino or "orçamentista", texto,
+                          json.dumps(ids), json.dumps(geracoes), quem, agora, agora))
         else:
             conn.execute("UPDATE envios SET estado = 'PENDENTE', texto = ?, quem = ?, atualizado_em = ? WHERE chave = ?",
                          (texto, quem, agora, chave))
@@ -153,12 +214,14 @@ def solicitar(conn: sqlite3.Connection, cfg: ConfigEnvio, os_num: str, tipo: str
         except EnvioIncerto as ex:
             estado, recibo, motivo = "INCERTO", "", str(ex)
     conn.execute("UPDATE envios SET estado = ?, recibo = ?, motivo = ?, tentativas = tentativas + 1, "
-                 "atualizado_em = ? WHERE chave = ?", (estado, recibo, motivo, banco.agora(), chave))
+                 "atualizado_em = ? WHERE chave = ? AND estado = 'PENDENTE' AND atualizado_em = ?",
+                 (estado, recibo, motivo, banco.agora(), chave, agora))
     return conn.execute("SELECT * FROM envios WHERE chave = ?", (chave,)).fetchone()
 
 
 def resolver_incerto(conn: sqlite3.Connection, envio_id: int, decisao: str, quem: str) -> sqlite3.Row:
     """O PCM confere no WhatsApp: 'entregue' (vira ENVIADO) ou 'nao_entregue' (vira FALHOU e pode reenviar)."""
+    expirar_pendentes(conn)
     with banco.Transacao(conn):
         e = conn.execute("SELECT * FROM envios WHERE id = ?", (envio_id,)).fetchone()
         if e is None:
