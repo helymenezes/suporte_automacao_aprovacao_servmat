@@ -110,7 +110,7 @@ def validar(payload: dict, os_row: sqlite3.Row, catalogo: dict, contrato_ligado:
     if len(brutos) > MAX_ITENS:
         raise ErroIdentificacao([f"mais de {MAX_ITENS} itens numa OS"])
 
-    fonte = normalizar(os_row["relato"]) + " | " + normalizar(os_row["utilizou"])
+    fontes = (normalizar(os_row["relato"]), normalizar(os_row["utilizou"]))
     utilizou_nao = normalizar(os_row["utilizou"]) in ("nao", "n")
     limpos = []
     for k, b in enumerate(brutos, 1):
@@ -131,8 +131,16 @@ def validar(payload: dict, os_row: sqlite3.Row, catalogo: dict, contrato_ligado:
             "val_txt": _texto(b.get("val_txt", ""), "val_txt", 0, 200, erros, pos),
         }
         obs_contrato = _texto(b.get("contrato_obs", ""), "contrato_obs", 0, 300, erros, pos)
-        if it["evidencia"] and normalizar(it["evidencia"]) not in fonte:
+        evidencia = normalizar(it["evidencia"])
+        palavras = set(evidencia.split())
+        ligacoes = {"de", "da", "do", "das", "dos", "em", "com", "para", "sem", "por", "uma", "uns"}
+        termos = {p for p in normalizar(it["item"]).split() if len(p) >= 2 and p not in ligacoes and not p.isdigit()}
+        if not evidencia or not any(f" {evidencia} " in f" {origem} " for origem in fontes):
             erros.append(f"{pos}: a evidência não está no relato nem no campo 'Utilizou peça'. Copie o trecho exato.")
+        elif len(evidencia.split()) < 2 and len(evidencia) < 12:
+            erros.append(f"{pos}: a evidência precisa de duas palavras ou 12 caracteres.")
+        elif not termos.intersection(palavras):
+            erros.append(f"{pos}: a evidência precisa mencionar uma palavra do item.")
         if it["cls"] == regras.CONTRATO:
             if os_row["cliente"] != "HGG":
                 erros.append(f"{pos}: 'Contrato HGG' só vale para OS do HGG (esta é {os_row['cliente']})")
@@ -153,6 +161,16 @@ def validar(payload: dict, os_row: sqlite3.Row, catalogo: dict, contrato_ligado:
     return limpos, False, motivo
 
 
+def _devolucoes(conn: sqlite3.Connection, os_num: str) -> list[sqlite3.Row]:
+    # A última identificação aceita fecha a janela, inclusive quando o histórico
+    # anterior à correção incrementou a rodada para cada motivo.
+    return conn.execute(
+        "SELECT id, obs FROM eventos WHERE os = ? AND tipo = 'decisao' "
+        "AND json_extract(dados, '$.acao') = 'devolver' "
+        "AND id > COALESCE((SELECT max(id) FROM eventos WHERE os = ? AND tipo = 'identificacao_agente'), 0) "
+        "ORDER BY id", (os_num, os_num)).fetchall()
+
+
 def pendentes(conn: sqlite3.Connection, limite: int = 10) -> list[dict]:
     linhas = conn.execute(
         # Rodada mais alta primeiro: devolução do Nível 1 e OS reaberta passam à frente das novas.
@@ -160,16 +178,15 @@ def pendentes(conn: sqlite3.Connection, limite: int = 10) -> list[dict]:
         (limite,)).fetchall()
     saida = []
     for o in linhas:
-        devolucoes = [r["obs"] for r in conn.execute(
-            "SELECT obs FROM eventos WHERE os = ? AND tipo = 'decisao' "
-            "AND json_extract(dados, '$.rodada_nova') = ? ORDER BY id", (o["os"], o["rodada"]))]
+        devolucoes = _devolucoes(conn, o["os"])
         ja = [dict(item=r["item"], natureza=r["natureza"], qtd=r["qtd"], fase=r["fase"]) for r in conn.execute(
             "SELECT item, natureza, qtd, fase FROM itens WHERE os = ? AND fase != 'relatorio' ORDER BY id", (o["os"],))]
         saida.append({
             "os": o["os"], "cliente": o["cliente"], "area": o["area"], "equipamento": o["equipamento"],
             "tipo": o["tipo"], "tecnico": o["tecnico"], "relato": o["relato"], "utilizou": o["utilizou"],
             "relato_hash": o["relato_hash"], "rodada": o["rodada"],
-            "devolucoes_do_nivel_1": devolucoes, "ja_registrados": ja,
+            "devolucoes_do_nivel_1": [r["obs"] for r in devolucoes],
+            "devolucao_versao": devolucoes[-1]["id"] if devolucoes else 0, "ja_registrados": ja,
         })
     return saida
 
@@ -211,12 +228,19 @@ def aplicar(conn: sqlite3.Connection, payload: dict, agente_nome: str, catalogo:
             raise KeyError(os_num)
         if payload.get("relato_hash") != o["relato_hash"]:
             raise Conflito("O relato desta OS mudou desde a leitura. Peça os pendentes de novo.")
+        rodada = payload.get("rodada", 1)
+        if type(rodada) is not int or rodada != o["rodada"]:
+            raise Conflito("A rodada desta OS mudou. Peça os pendentes de novo.")
         chave = hashlib.sha256(f"{os_num}:{o['relato_hash']}:{o['rodada']}".encode()).hexdigest()
         ja = conn.execute("SELECT n_itens FROM identificacoes WHERE chave = ?", (chave,)).fetchone()
         if ja is not None:
             return {"os": os_num, "repetida": True, "itens": ja["n_itens"]}
         if o["identificacao"] != "pendente":
             raise Conflito("Esta OS não está aguardando identificação.")
+        devolucoes = _devolucoes(conn, os_num)
+        revisao = payload.get("devolucao_versao", 0)
+        if type(revisao) is not int or revisao != (devolucoes[-1]["id"] if devolucoes else 0):
+            raise Conflito("Há novos motivos de devolução. Peça os pendentes de novo.")
         ligado = conn.execute("SELECT ligado FROM contratos_cliente WHERE cliente = ?", (o["cliente"],)).fetchone()
         itens, sem_info, motivo = validar(payload, o, catalogo, bool(ligado and ligado[0]))
         versao, snapshot = banco.rota_atual(conn)

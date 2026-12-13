@@ -133,7 +133,8 @@ def test_reabrir_volta_para_o_agente_na_frente_da_fila_e_preserva_decisao_humana
     assert fila[0]["os"] == "90000001" and fila[0]["rodada"] == 2
     assert "90000003" in [x["os"] for x in fila]
     o = fila[0]
-    r = agente.aplicar(conn, {"os": o["os"], "relato_hash": o["relato_hash"], "itens": [], "sem_itens": True,
+    r = agente.aplicar(conn, {"os": o["os"], "relato_hash": o["relato_hash"], "rodada": o["rodada"],
+                              "devolucao_versao": o["devolucao_versao"], "itens": [], "sem_itens": True,
                               "motivo": "rotina"}, "agente:t", CAT)
     assert r["repetida"] is False
 

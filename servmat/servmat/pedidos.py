@@ -12,7 +12,7 @@ from __future__ import annotations
 import sqlite3
 from collections import defaultdict
 
-from . import banco, regras
+from . import banco, envio, regras
 
 GRUPOS = (
     ("class", "Aguardando classificação"),
@@ -111,9 +111,12 @@ def _ultimo_envio(envios: list[sqlite3.Row], acao: str) -> dict | None:
     lista = [e for e in envios if e["acao"] == acao]
     if not lista:
         return None
-    e = max(lista, key=lambda x: x["id"])
+    return _resumo_envio(max(lista, key=lambda x: x["id"]))
+
+
+def _resumo_envio(e: sqlite3.Row) -> dict:
     return {"id": e["id"], "estado": e["estado"], "recibo": e["recibo"], "motivo": e["motivo"],
-            "em": e["atualizado_em"], "destino": e["destino"]}
+            "em": e["atualizado_em"], "destino": e["destino"], "acao": e["acao"]}
 
 
 def situacao(itens: list[dict], p: dict, solic: dict | None, cob: dict | None, tipo: str) -> dict:
@@ -150,6 +153,7 @@ def situacao(itens: list[dict], p: dict, solic: dict | None, cob: dict | None, t
 
 
 def montar(conn: sqlite3.Connection) -> dict:
+    envio.expirar_pendentes(conn)
     itens_por: dict[tuple[str, str], list[dict]] = defaultdict(list)
     for r in conn.execute("SELECT * FROM itens WHERE fase != 'reprovado' AND natureza != 'Não identificado' ORDER BY id"):
         itens_por[(r["os"], tipo_de(r["cls"]))].append(dict(r))
@@ -159,7 +163,9 @@ def montar(conn: sqlite3.Connection) -> dict:
     for e in conn.execute("SELECT * FROM envios"):
         envs[(e["os"], e["tipo"])].append(e)
     linhas = []
-    for (os_num, tipo), its in sorted(itens_por.items()):
+    chaves = set(itens_por) | {k for k, es in envs.items() if any(e["estado"] == "INCERTO" for e in es)}
+    for os_num, tipo in sorted(chaves):
+        its = itens_por[(os_num, tipo)]
         o = oss.get(os_num)
         if o is None:
             continue
@@ -167,6 +173,19 @@ def montar(conn: sqlite3.Connection) -> dict:
         solic = _ultimo_envio(envs[(os_num, tipo)], "solicitacao")
         cob = _ultimo_envio(envs[(os_num, tipo)], "cobranca")
         s = situacao(its, p, solic, cob, tipo)
+        anteriores = envs[(os_num, tipo)]
+        incertos = [_resumo_envio(e) for e in anteriores if e["estado"] == "INCERTO"]
+        s["incertos"] = [e["id"] for e in incertos]
+        if (not s["aguardando"] and envio.itens_nao_enviados(its, anteriores)
+                and not any(e["acao"] == "solicitacao" and e["estado"] in ("PENDENTE", "INCERTO") for e in anteriores)
+                and (p.get("vinculo") != "vinculado" or any(
+                    e["acao"] == "solicitacao" and e["estado"] in SAIU for e in anteriores))):
+            s["pode_solicitar"] = True
+            s["grupo"] = "solicitar"
+        else:
+            s["pode_solicitar"] = False
+        if incertos and not its:
+            s["pode_cobrar"] = False
         linhas.append({
             "os": os_num, "tipo": tipo, "cliente": o["cliente"], "equipamento": o["equipamento"], "area": o["area"],
             "itens": [{"id": i["id"], "item": i["item"], "qtd": i["qtd"], "presumida": bool(i["presumida"]),
@@ -174,7 +193,8 @@ def montar(conn: sqlite3.Connection) -> dict:
                        "fase_nome": regras.nome_fase(i["fase"], i["nivel_pos"])} for i in its],
             "pedido_num": p.get("pedido_num", ""), "vinculo": p.get("vinculo", ""), "aceite": p.get("aceite", ""),
             "aceite_obs": p.get("aceite_obs", ""), "celso": p.get("celso", ""), "execucao_meta": p.get("execucao_meta", ""),
-            "nf": p.get("nf", ""), "fonte": p.get("fonte", ""), "solicitacao": solic, "cobranca": cob, **s,
+            "nf": p.get("nf", ""), "fonte": p.get("fonte", ""), "solicitacao": solic, "cobranca": cob,
+            "confere_envios": incertos, "solicitacao_legada_sem_escopo": envio.solicitacao_legada(anteriores), **s,
         })
     contagem: dict[str, int] = defaultdict(int)
     for l in linhas:

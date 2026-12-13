@@ -15,6 +15,13 @@ from datetime import datetime
 from typing import Callable
 
 ROTAS = ("/api/auvo/tasks/",)
+HOSTS_HTTP = {"127.0.0.1", "localhost", "central", "central-gw", "central-otp-test-gateway-1"}
+
+
+class _SemRedirecionar(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # O token da central não pode sair da origem configurada.
+        return None
 
 Transporte = Callable[[str, str, dict, bytes | None], tuple[int, bytes]]
 
@@ -31,10 +38,12 @@ def redigir(texto: str) -> str:
 
 
 def transporte_urllib(timeout: float = 90.0) -> Transporte:
+    abrir = urllib.request.build_opener(_SemRedirecionar()).open
+
     def enviar(metodo, url, cabecalhos, corpo):
         req = urllib.request.Request(url, data=corpo, headers=cabecalhos, method=metodo)
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
+            with abrir(req, timeout=timeout) as r:
                 return r.status, r.read()
         except urllib.error.HTTPError as e:
             return e.code, e.read() or b""
@@ -53,8 +62,15 @@ class Listagem:
 class Central:
     def __init__(self, base: str, token: str, transporte: Transporte | None = None, page_size: int = 100,
                  host: str | None = None):
-        if not base.startswith(("https://", "http://127.0.0.1", "http://localhost", "http://central")):
-            raise ValueError("central só por https ou rede interna")
+        try:
+            url = urllib.parse.urlsplit(base)
+            _ = url.port
+        except ValueError:
+            raise ValueError("URL da central inválida") from None
+        if (not url.hostname or url.username is not None or url.password is not None or url.query or url.fragment
+                or (url.scheme != "https" and
+                    (url.scheme != "http" or url.hostname not in HOSTS_HTTP))):
+            raise ValueError("central só por https ou host interno autorizado")
         if not token:
             raise ValueError("SERVMAT_CENTRAL_TOKEN vazio")
         self.base = base.rstrip("/")

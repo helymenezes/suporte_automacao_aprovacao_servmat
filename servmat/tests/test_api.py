@@ -82,7 +82,8 @@ def test_devolver_ao_agente_volta_para_a_fila_do_openclaw(cliente):
     p = next(x for x in pend if x["os"] == "82475965")
     assert p["devolucoes_do_nivel_1"] == ["Informe a quantidade de rolamentos"]
     r = cliente.post("/api/agente/identificacoes", headers=a, json={
-        "os": "82475965", "relato_hash": p["relato_hash"], "itens": [{
+        "os": "82475965", "relato_hash": p["relato_hash"], "rodada": p["rodada"],
+        "devolucao_versao": p["devolucao_versao"], "itens": [{
             "item": "Rolamentos do motor", "natureza": "Peça", "situacao": "Necessário", "qtd": "2 un",
             "presumida": True, "cls": "Pedido de compra", "conf": "Média",
             "evidencia": "Rolamentos do motor com folga"}]})
