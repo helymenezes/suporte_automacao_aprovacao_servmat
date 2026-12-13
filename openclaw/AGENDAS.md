@@ -50,8 +50,10 @@ O `--forcar` apaga as OS e itens do banco: só num banco de teste.
 
 ## Endereço do serviço visto de dentro do OpenClaw
 
-O serviço escuta em `SERVMAT_HOST:SERVMAT_PORTA`. Duas opções (decidir na implantação, item S-02):
-- `network_mode: host` e `SERVMAT_HOST` = IP do `docker0` (ex.: `172.17.0.1`) → `SERVMAT_URL=http://172.17.0.1:8792`;
-- ou ligar o contêiner `servmat` à rede Docker do OpenClaw e usar `SERVMAT_URL=http://servmat:8792`.
-
-Em nenhum caso a porta fica aberta para a internet. O painel das pessoas sai pela Tailscale (`tailscale serve`).
+Use `SERVMAT_URL=http://servmat:8792` no OpenClaw. O Compose conecta o ServMat a uma rede Docker
+**já existente**, indicada por `SERVMAT_SHARED_NETWORK`, com o alias `servmat`. Antes de subir,
+confirme a rede que o OpenClaw já usa e a disponibilidade desse alias; não recrie nem altere o OpenClaw.
+O Uvicorn escuta em `0.0.0.0:8792` **no contêiner**, e o Compose publica só
+`127.0.0.1:8792` no host para o Tailscale. Não use o IP do `docker0` como destino.
+Valide `/health` a partir do OpenClaw e do host antes de configurar agendas. Nenhuma agenda
+é criada pelo Compose.

@@ -1,0 +1,11 @@
+[Unit]
+Description=Backup SQLite local do ServMat
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/servmat/repo
+EnvironmentFile=/etc/default/servmat-compose
+ExecStart=/usr/bin/flock -n /run/lock/servmat-backup.lock /usr/bin/docker compose -f deploy/servmat/docker-compose.yml exec -T servmat python /app/backup_sqlite.py
+TimeoutStartSec=2min
