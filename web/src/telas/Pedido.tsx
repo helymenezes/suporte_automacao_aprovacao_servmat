@@ -82,7 +82,7 @@ export function Pedido({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) {
         {erro && <p className="erro-caixa" role="alert">{erro}</p>}
         <section aria-label="Situação dos Pedidos" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "baseline", justifyContent: "space-between" }}>
-            <h2 style={{ margin: 0, fontSize: 18, lineHeight: "24px", fontWeight: 700 }}>Do Pedido à cobrança</h2>
+            <h2>Do Pedido à cobrança</h2>
             <span className="sub">Clique numa situação para filtrar. Clique de novo para ver todas.</span>
           </div>
           <div className="fases">

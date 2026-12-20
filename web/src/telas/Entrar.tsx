@@ -24,9 +24,9 @@ export function Entrar({ aoEntrar }: { aoEntrar: (u: Usuario) => void }) {
   return (
     <div className="entrar">
       <form onSubmit={enviar}>
-        <div>
-          <span className="rotulo">Grupo Suporte · PCM</span>
-          <h1 style={{ margin: "2px 0 0", fontSize: 20, lineHeight: "26px", fontWeight: 800 }}>Peças, materiais e serviços</h1>
+        <div style={{ display: "flex", flexDirection: "column", gap: 4, marginBottom: 4 }}>
+          <h1>Peças, materiais e serviços</h1>
+          <span className="sub">Grupo Suporte · PCM</span>
         </div>
         <div className="campo">
           <label htmlFor="u">Usuário</label>

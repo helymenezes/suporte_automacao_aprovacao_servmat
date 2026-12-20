@@ -114,7 +114,7 @@ export function Fila({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) {
 
         <section aria-label="Fases do processo" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "baseline", justifyContent: "space-between" }}>
-            <h2 style={{ margin: 0, fontSize: 15, lineHeight: "22px", fontWeight: 700 }}>Onde cada item está</h2>
+            <h2>Onde cada item está</h2>
             <span className="sub">Clique numa fase para filtrar os serviços. Clique de novo para ver todos.</span>
           </div>
           <div className="fases">
@@ -251,7 +251,7 @@ function LinhaServico(p: {
         </span>
         <span style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 2 }}>
           <span className={`chip ${classeCls(s.cls)}`}>{s.cls}</span>
-          {s.cls_sub && <span className="sub" style={{ fontSize: 11, lineHeight: "14px" }}>{s.cls_sub}</span>}
+          {s.cls_sub && <span className="p12 sub">{s.cls_sub}</span>}
         </span>
         <span><span className="chip fase-chip">{s.fase_nome}</span></span>
       </div>
@@ -283,7 +283,7 @@ function LinhaServico(p: {
                     <span className="num" style={{ display: "flex", flexDirection: "column" }}>
                       <span>{i.qtd}</span>{i.presumida && <span className="presumida">presumida</span>}
                     </span>
-                    <span><span className={`chip ${classeCls(i.cls)}`} style={{ padding: "2px 8px" }}>{i.cls}</span></span>
+                    <span><span className={`chip ${classeCls(i.cls)}`}>{i.cls}</span></span>
                     <span className={`conf-${i.conf}`} style={{ fontWeight: 700 }}>{CONF_SIMB[i.conf]} {i.conf}</span>
                     <span className="sub" style={{ fontWeight: 600 }}>{i.fase_nome}</span>
                   </div>
@@ -336,13 +336,13 @@ function Detalhe(p: {
       </div>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-        <span className="rotulo">Item selecionado · {pos} de {s.itens.length} do serviço</span>
-        <span style={{ fontSize: 16, lineHeight: "22px", fontWeight: 700 }}>{x.item}</span>
+        <h3 className="rotulo">Item selecionado · {pos} de {s.itens.length} do serviço</h3>
+        <span style={{ fontSize: "var(--t-h)", lineHeight: "22px", fontWeight: 700 }}>{x.item}</span>
         <span className="sub">{x.natureza} · {x.situacao} · quantidade {x.qtd}{x.presumida ? " (presumida)" : ""}</span>
       </div>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        <span className="rotulo">Evidência no relatório</span>
+        <h3 className="rotulo">Evidência no relatório</h3>
         <blockquote>{s.relato || "Relatório vazio no Auvo."}</blockquote>
         {x.evidencia && <span className="p12 sub">Trecho usado pelo agente: <strong style={{ color: "var(--tinta)" }}>“{x.evidencia}”</strong></span>}
         <span className="sub">Campo "Utilizou peça" no Auvo: <strong style={{ color: "var(--tinta)" }}>{s.utilizou || "—"}</strong></span>
@@ -350,7 +350,7 @@ function Detalhe(p: {
       </div>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        <span className="rotulo">Sugestão do agente</span>
+        <h3 className="rotulo">Sugestão do agente</h3>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
           <span className={`chip ${classeCls(x.cls)}`}>{x.cls}</span>
           <span className={`conf-${x.conf}`} style={{ fontWeight: 700 }}>{CONF_SIMB[x.conf]} Confiança {x.conf}</span>
@@ -358,7 +358,7 @@ function Detalhe(p: {
         <span className="sub">{contratoTxt}</span>
         {ehN1 && (
           <div className="campo">
-            <label htmlFor="d-cls" style={{ fontSize: 12, color: "var(--tinta)" }}>Corrigir a classificação</label>
+            <label htmlFor="d-cls" style={{ color: "var(--tinta)" }}>Corrigir a classificação</label>
             <select id="d-cls" value={x.cls} disabled={p.ocupado} onChange={(e) => p.aoReclassificar(e.target.value)}>
               {s.cliente === "HGG" && s.contrato_avaliado && <option>Contrato HGG</option>}
               <option>Pedido de compra</option>
@@ -369,7 +369,7 @@ function Detalhe(p: {
       </div>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        <span className="rotulo">Trilha de aprovação</span>
+        <h3 className="rotulo">Trilha de aprovação</h3>
         {x.trilha.map((t) => (
           <div key={t.nivel} className="trilha-linha">
             <span><strong>{t.nivel}</strong> · {t.quem}{t.papel && <span className="p12 sub"> · {t.papel}</span>}</span>
@@ -395,10 +395,10 @@ function Detalhe(p: {
 
       {podeAgir ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 10, paddingTop: 4 }}>
-          <span style={{ fontWeight: 700 }}>Decisão do {x.fase_nome} · {eu.nome}</span>
+          <h3 className="rotulo">Decisão do {x.fase_nome} · {eu.nome}</h3>
           {conflito && <span className="aviso">▲ Você é o técnico autor desta OS. A observação é obrigatória.</span>}
           <div className="campo">
-            <label htmlFor="d-obs" style={{ fontSize: 12, color: "var(--tinta)" }}>Observação (obrigatória para reprovar ou devolver)</label>
+            <label htmlFor="d-obs" style={{ color: "var(--tinta)" }}>Observação (obrigatória para reprovar ou devolver)</label>
             <textarea id="d-obs" rows={3} value={p.obs} placeholder="Escreva o motivo ou a correção" onChange={(e) => p.setObs(e.target.value)} />
           </div>
           {bloqueado && <span className="aviso">▲ Escolha entre Contrato HGG e Pedido de compra antes de confirmar.</span>}
