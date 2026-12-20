@@ -8,7 +8,10 @@ A transcrição é sempre conferida e editável antes de ir para a observação 
 from __future__ import annotations
 
 import json
+import re
 import secrets
+import sqlite3
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -61,3 +64,31 @@ def transcrever(url: str, chave: str, modelo: str, caminho: Path, mime: str, tim
             return str(json.loads(r.read()).get("text") or "").strip()
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):
         return ""
+
+
+def limpar_orfaos(pasta: Path, conn: sqlite3.Connection, dias: int = 30, apagar: bool = False) -> dict:
+    """Só órfãos antigos em nomes gerados pelo app; simulação por padrão."""
+    if not 1 <= dias <= 3650:
+        raise ValueError("A retenção de órfãos deve estar entre 1 e 3650 dias.")
+    ext = set(MIMES.values())
+    corte = time.time() - dias * 86400
+    candidatos, apagados = [], []
+    if not pasta.is_dir() or pasta.is_symlink():
+        return {"candidatos": candidatos, "apagados": apagados}
+    for f in sorted(pasta.iterdir()):
+        raiz, sep, formato = f.name.partition(".")
+        if not sep or formato not in ext or not re.fullmatch("[0-9a-f]{32}", raiz):
+            continue
+        if f.is_symlink() or not f.is_file() or f.stat().st_mtime >= corte:
+            continue
+        if conn.execute("SELECT 1 FROM audios WHERE arquivo = ? LIMIT 1", (f.name,)).fetchone():
+            continue
+        # Preserve a trilha de decisões, mesmo que o item tenha sido removido.
+        if conn.execute("SELECT 1 FROM eventos WHERE tipo = 'decisao' "
+                        "AND json_extract(dados, '$.audio') = ? LIMIT 1", (raiz,)).fetchone():
+            continue
+        candidatos.append(f.name)
+        if apagar:
+            f.unlink()
+            apagados.append(f.name)
+    return {"candidatos": candidatos, "apagados": apagados}

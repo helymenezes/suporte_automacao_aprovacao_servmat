@@ -9,13 +9,20 @@ Toda escrita com cookie exige o cabeçalho X-Servmat: 1 (defesa contra CSRF, jun
 """
 from __future__ import annotations
 
+import json
+import logging
+import re
 import sqlite3
-from collections import defaultdict
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta
 from pathlib import Path
+from threading import Lock
+from time import perf_counter
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from . import agente, audio, auth, banco, coleta, envio, historico, pedidos, regras
@@ -23,6 +30,7 @@ from .central import Central
 from .config import Config
 
 COOKIE = "servmat_sessao"
+LOG = logging.getLogger("uvicorn.error")
 
 
 class Login(BaseModel):
@@ -39,6 +47,10 @@ class Decisao(BaseModel):
 
 class Reclassificacao(BaseModel):
     cls: str
+    versao: int
+
+
+class MigracaoRota(BaseModel):
     versao: int
 
 
@@ -62,6 +74,30 @@ class Importacao(BaseModel):
 def criar_app(cfg: Config) -> FastAPI:
     app = FastAPI(title="servmat", docs_url=None, redoc_url=None, openapi_url=None)
     freio = auth.Freio()
+    recusas: Counter[str] = Counter()
+    trava_recusas = Lock()
+
+    def recusa(motivo: str) -> None:
+        with trava_recusas:
+            recusas[motivo] += 1
+
+    @app.middleware("http")
+    async def registrar_requisicao(request: Request, call_next):
+        inicio = perf_counter()
+        status = 500
+        try:
+            resposta = await call_next(request)
+            status = resposta.status_code
+            return resposta
+        finally:
+            rota = request.scope.get("route")
+            dados = {"evento": "servmat_http", "rota": getattr(rota, "path", "sem_rota"),
+                     "status": status, "duracao_ms": round((perf_counter() - inicio) * 1000, 1)}
+            os_num = str(request.path_params.get("os_num") or getattr(request.state, "os_num", ""))
+            if re.fullmatch(r"[0-9]{1,20}", os_num):
+                dados["os"] = os_num
+            LOG.info("%s", json.dumps(dados, ensure_ascii=False))
+
     catalogo = agente.carregar_catalogo(cfg.catalogo)
     inicial = banco.conectar(cfg.banco)
     banco.criar(inicial)
@@ -77,8 +113,9 @@ def criar_app(cfg: Config) -> FastAPI:
             conn.close()
 
     def usuario_atual(request: Request, conn: sqlite3.Connection = Depends(conexao)) -> sqlite3.Row:
-        nome = auth.ler_sessao(request.cookies.get(COOKIE), cfg.segredo)
-        u = conn.execute("SELECT * FROM usuarios WHERE usuario = ? AND ativo = 1", (nome,)).fetchone() if nome else None
+        sessao = auth.ler_sessao(request.cookies.get(COOKIE), cfg.segredo)
+        u = conn.execute("SELECT * FROM usuarios WHERE usuario = ? AND sessao_versao = ? AND ativo = 1",
+                         sessao).fetchone() if sessao else None
         if u is None:
             raise HTTPException(401, "Entre com seu usuário.")
         if request.method != "GET" and request.headers.get("X-Servmat") != "1":
@@ -106,6 +143,10 @@ def criar_app(cfg: Config) -> FastAPI:
 
     @app.exception_handler(agente.ErroIdentificacao)
     async def _erro_ident(_req, e: agente.ErroIdentificacao):
+        # Rótulos de conjunto fechado: não persistir relatório, texto ou credenciais.
+        erros = " ".join(e.erros).lower()
+        recusa("evidencia" if "evidência" in erros else
+               "contrato" if "contrato" in erros else "campos")
         return JSONResponse({"detail": "identificação recusada", "erros": e.erros}, status_code=422)
 
     @app.get("/health")
@@ -124,12 +165,15 @@ def criar_app(cfg: Config) -> FastAPI:
             freio.errou(u)
             raise HTTPException(401, "Usuário ou senha incorretos.")
         freio.acertou(u)
-        response.set_cookie(COOKIE, auth.emitir_sessao(u, cfg.segredo), max_age=12 * 3600, httponly=True,
+        response.set_cookie(COOKIE, auth.emitir_sessao(u, cfg.segredo, versao=row["sessao_versao"]),
+                            max_age=12 * 3600, httponly=True,
                             secure=cfg.cookie_seguro, samesite="strict", path="/")
         return _eu(conn, row)
 
     @app.post("/api/logout")
-    def logout(response: Response):
+    def logout(response: Response, u=Depends(usuario_atual), conn: sqlite3.Connection = Depends(conexao)):
+        conn.execute("UPDATE usuarios SET sessao_versao = sessao_versao + 1 "
+                     "WHERE usuario = ? AND sessao_versao = ?", (u["usuario"], u["sessao_versao"]))
         response.delete_cookie(COOKIE, path="/")
         return {"ok": True}
 
@@ -139,7 +183,7 @@ def criar_app(cfg: Config) -> FastAPI:
 
     @app.get("/api/painel")
     def painel(u=Depends(usuario_atual), conn: sqlite3.Connection = Depends(conexao)):
-        return montar_painel(conn, u["usuario"])
+        return montar_painel(conn, u["usuario"], pode_migrar=bool(u["admin"]))
 
     @app.get("/api/os/{os_num}/auvo")
     def abrir_auvo(os_num: str, u=Depends(usuario_atual), conn: sqlite3.Connection = Depends(conexao)):
@@ -177,8 +221,9 @@ def criar_app(cfg: Config) -> FastAPI:
                 dados["audio"] = d.audio_id
             if r.fase == "relatorio":
                 # Devolvido ao agente: a OS volta para a fila do OpenClaw numa rodada nova, com o motivo.
-                conn.execute("UPDATE os SET identificacao = 'pendente', rodada = rodada + 1, atualizada_em = ? "
-                             "WHERE os = ?", (banco.agora(), it["os"]))
+                conn.execute("UPDATE os SET identificacao = 'pendente', atualizada_em = ?, "
+                             "rodada = rodada + (identificacao != 'pendente') WHERE os = ?",
+                             (banco.agora(), it["os"]))
                 dados["rodada_nova"] = conn.execute("SELECT rodada FROM os WHERE os = ?", (it["os"],)).fetchone()[0]
             banco.evento(conn, it["os"], "decisao", u["usuario"], item_id, regras.nome_fase(it["fase"], it["nivel_pos"]),
                          regras.nome_fase(r.fase, r.pos), d.obs.strip(), dados)
@@ -202,28 +247,73 @@ def criar_app(cfg: Config) -> FastAPI:
                 ligado = conn.execute("SELECT ligado FROM contratos_cliente WHERE cliente = ?", (it["cliente"],)).fetchone()
                 if it["cliente"] != "HGG" or not (ligado and ligado[0]):
                     raise regras.ErroRegra("Contrato HGG só vale para OS do HGG com o critério de contrato ligado.")
-            fase, pos = regras.ajustar_posicao(it["fase"], it["nivel_pos"], regras.rota_do_item(snap, d.cls), d.cls)
+            # A primeira aprovação da rota antiga não autoriza o primeiro nível da outra.
+            mudou_rota = pedidos.tipo_de(it["cls"]) != pedidos.tipo_de(d.cls)
+            rota_destino = regras.rota_do_item(snap, d.cls)
+            if mudou_rota and not rota_destino:
+                raise regras.ErroRegra("A rota de destino não tem nível de aprovação; ajuste a rota antes de reclassificar.")
+            fase, pos = regras.ajustar_posicao(it["fase"], 0 if mudou_rota else it["nivel_pos"], rota_destino, d.cls)
             conn.execute("UPDATE itens SET cls = ?, fase = ?, nivel_pos = ?, versao = versao + 1 WHERE id = ?",
                          (d.cls, fase, pos, item_id))
             banco.evento(conn, it["os"], "classificacao", u["usuario"], item_id, it["cls"], d.cls)
         return {"id": item_id, "cls": d.cls}
 
+    @app.post("/api/itens/{item_id}/rota-atual")
+    def migrar_rota(item_id: int, d: MigracaoRota, u=Depends(admin), conn: sqlite3.Connection = Depends(conexao)):
+        with banco.Transacao(conn):
+            it = conn.execute("SELECT * FROM itens WHERE id = ?", (item_id,)).fetchone()
+            if it is None:
+                raise HTTPException(404, "Item não encontrado.")
+            if it["versao"] != d.versao:
+                raise HTTPException(409, "Outra pessoa mudou este item. Atualize a tela.")
+            versao, snap = banco.rota_atual(conn)
+            rota = regras.rota_do_item(snap, it["cls"])
+            if it["fase"] != "nivel" or not versao or it["rota_versao"] == versao or not rota:
+                raise HTTPException(422, "O item não pode migrar para a rota atual.")
+            ativos = {r[0] for r in conn.execute("SELECT usuario FROM usuarios WHERE ativo = 1")}
+            if any(n.get("usuario") not in ativos for n in rota):
+                raise HTTPException(422, "Configure todos os responsáveis ativos na rota atual.")
+            conn.execute("UPDATE itens SET rota_versao = ?, nivel_pos = 0, versao = versao + 1 WHERE id = ?",
+                         (versao, item_id))
+            banco.evento(conn, it["os"], "rota_migrada", u["usuario"], item_id,
+                         regras.nome_fase(it["fase"], it["nivel_pos"]), "Nível 1",
+                         dados={"rota_anterior": it["rota_versao"], "rota_atual": versao})
+        return {"id": item_id, "rota_versao": versao, "versao": d.versao + 1, "fase": "nivel", "nivel_pos": 0}
+
     # ---------- áudio (celular) ----------
     @app.post("/api/itens/{item_id}/audio")
     async def enviar_audio(item_id: int, request: Request, u=Depends(usuario_atual)):
-        if int(request.headers.get("content-length") or 0) > audio.MAX_BYTES:
-            raise HTTPException(413, "Áudio maior que 10 MB.")
-        dados = await request.body()
+        tamanho = request.headers.get("content-length")
+        if tamanho is not None:
+            if not tamanho.isascii() or not tamanho.isdecimal() or len(tamanho) > 20:
+                raise HTTPException(400, "Content-Length inválido.")
+            if int(tamanho) > audio.MAX_BYTES:
+                raise HTTPException(413, "Áudio maior que 10 MB.")
+        dados = bytearray()
+        async for trecho in request.stream():
+            if len(trecho) > audio.MAX_BYTES - len(dados):
+                raise HTTPException(413, "Áudio maior que 10 MB.")
+            dados.extend(trecho)
+        mime = request.headers.get("content-type", "")
+        return await run_in_threadpool(_guardar_audio, item_id, bytes(dados), mime, u["usuario"])
+
+    def _guardar_audio(item_id: int, dados: bytes, mime: str, usuario: str):
         conn = banco.conectar(cfg.banco)
         try:
             if conn.execute("SELECT 1 FROM itens WHERE id = ?", (item_id,)).fetchone() is None:
                 raise HTTPException(404, "Item não encontrado.")
-            mime = request.headers.get("content-type", "")
             ident, caminho = audio.salvar(cfg.pasta_audios, dados, mime)
-            texto = audio.transcrever(cfg.transcricao_url, cfg.transcricao_chave, cfg.transcricao_modelo, caminho, mime)
-            conn.execute("INSERT INTO audios (id, item_id, usuario, arquivo, mime, bytes, transcricao, criado_em) "
-                         "VALUES (?,?,?,?,?,?,?,?)", (ident, item_id, u["usuario"], caminho.name, audio.tipo_base(mime),
-                                                      len(dados), texto, banco.agora()))
+            try:
+                texto = audio.transcrever(cfg.transcricao_url, cfg.transcricao_chave, cfg.transcricao_modelo, caminho, mime)
+                with banco.Transacao(conn):
+                    if conn.execute("SELECT 1 FROM itens WHERE id = ?", (item_id,)).fetchone() is None:
+                        raise HTTPException(404, "Item não encontrado.")
+                    conn.execute("INSERT INTO audios (id, item_id, usuario, arquivo, mime, bytes, transcricao, criado_em) "
+                                 "VALUES (?,?,?,?,?,?,?,?)", (ident, item_id, usuario, caminho.name, audio.tipo_base(mime),
+                                                              len(dados), texto, banco.agora()))
+            except Exception:
+                caminho.unlink(missing_ok=True)
+                raise
             return {"id": ident, "transcricao": texto, "transcrito": bool(texto),
                     "transcricao_ligada": bool(cfg.transcricao_url)}
         finally:
@@ -307,11 +397,10 @@ def criar_app(cfg: Config) -> FastAPI:
         linha = _linha(conn, os_num, tipo)
         if not linha["pode_solicitar"]:
             raise HTTPException(422, "Esta linha não está pronta para a solicitação.")
-        o = conn.execute("SELECT * FROM os WHERE os = ?", (os_num,)).fetchone()
-        its = [i for i in conn.execute("SELECT * FROM itens WHERE os = ? AND fase IN ('whats', 'pedido', 'fim')",
-                                       (os_num,)) if pedidos.tipo_de(i["cls"]) == tipo]
-        e = envio.solicitar(conn, cfg.envio, os_num, tipo, "solicitacao", u["usuario"],
-                            envio.texto_solicitacao(o, its, tipo))
+        try:
+            e = envio.solicitar(conn, cfg.envio, os_num, tipo, "solicitacao", u["usuario"], None)
+        except envio.SemItensParaEnvio as ex:
+            raise HTTPException(422, str(ex)) from None
         return dict(e)
 
     @app.post("/api/pedidos/{os_num}/{tipo}/cobranca")
@@ -387,15 +476,25 @@ def criar_app(cfg: Config) -> FastAPI:
 
     @app.post("/api/agente/identificacoes", dependencies=[Depends(exige(cfg.agente_token))])
     async def agente_identificar(request: Request):
-        payload = await request.json()
+        try:
+            payload = await request.json()
+        except ValueError:
+            recusa("json")
+            raise HTTPException(422, "corpo precisa ser JSON válido") from None
         if not isinstance(payload, dict):
+            recusa("json")
             raise HTTPException(422, "corpo precisa ser um objeto JSON")
+        request.state.os_num = payload.get("os")
         nome = str(request.headers.get("X-Agente", "openclaw"))[:40] or "openclaw"
         conn = banco.conectar(cfg.banco)
         try:
             return agente.aplicar(conn, payload, f"agente:{nome}", catalogo)
         except KeyError:
+            recusa("os_nao_encontrada")
             raise HTTPException(404, "OS não encontrada") from None
+        except agente.Conflito:
+            recusa("conflito")
+            raise
         finally:
             conn.close()
 
@@ -411,8 +510,12 @@ def criar_app(cfg: Config) -> FastAPI:
     def run_status(conn: sqlite3.Connection = Depends(conexao)):
         pend = conn.execute("SELECT COUNT(*) FROM os WHERE identificacao = 'pendente'").fetchone()[0]
         por_fase = dict(conn.execute("SELECT fase, COUNT(*) FROM itens GROUP BY fase").fetchall())
+        envio.expirar_pendentes(conn)
         incertos = conn.execute("SELECT COUNT(*) FROM envios WHERE estado = 'INCERTO'").fetchone()[0]
-        return {"aguardando_agente": pend, "itens_por_fase": por_fase, "envios_incertos": incertos}
+        with trava_recusas:
+            recusas_processo = dict(recusas)
+        return {"aguardando_agente": pend, "itens_por_fase": por_fase, "envios_incertos": incertos,
+                "identificacoes_recusadas_no_processo": recusas_processo}
 
     # ---------- telas ----------
     dist = Path(cfg.web_dist)
@@ -437,14 +540,20 @@ def _eu(conn: sqlite3.Connection, u: sqlite3.Row) -> dict:
     return {"usuario": u["usuario"], "nome": u["nome"], "admin": bool(u["admin"]), "niveis": meus}
 
 
-def montar_painel(conn: sqlite3.Connection, usuario: str) -> dict:
+def montar_painel(conn: sqlite3.Connection, usuario: str, *, pode_migrar: bool = False) -> dict:
     rotas = banco.rotas_por_versao(conn)
     versao_atual, rota_atual = banco.rota_atual(conn)
     nomes = dict(conn.execute("SELECT usuario, nome FROM usuarios").fetchall())
     itens_por_os: dict[str, list[dict]] = defaultdict(list)
     contagem: dict[tuple[str, int | None], int] = defaultdict(int)
-    for r in conn.execute("SELECT * FROM itens ORDER BY id"):
+    corte = (datetime.now(banco.FUSO) - timedelta(days=30)).isoformat(timespec="seconds")
+    selecao = ("SELECT os.* FROM os WHERE identificacao = 'pendente' "
+               "OR EXISTS (SELECT 1 FROM itens i WHERE i.os = os.os AND i.fase NOT IN ('fim', 'reprovado')) "
+               "OR atualizada_em >= ?")
+    for r in conn.execute(f"SELECT itens.* FROM itens JOIN ({selecao}) AS visiveis USING (os) ORDER BY itens.id",
+                          (corte,)):
         d = dict(r)
+        d.pop("geracao_envio", None)
         rota = regras.rota_do_item(rotas.get(d["rota_versao"], []), d["cls"])
         pos = d["nivel_pos"]
         nivel = rota[pos] if d["fase"] == "nivel" and pos is not None and pos < len(rota) else None
@@ -456,6 +565,8 @@ def montar_painel(conn: sqlite3.Connection, usuario: str) -> dict:
             nivel_papel=(nivel or {}).get("papel", ""),
             minha_vez=bool(nivel and nivel.get("usuario") == usuario),
             pode_reclassificar=bool(nivel and pos == 0 and nivel.get("usuario") == usuario),
+            pode_migrar_rota=bool(pode_migrar and d["fase"] == "nivel" and d["rota_versao"] != versao_atual
+                                  and regras.rota_do_item(rota_atual, d["cls"])),
             trilha=regras.trilha(d["fase"], pos, rota),
         )
         itens_por_os[d["os"]].append(d)
@@ -463,10 +574,7 @@ def montar_painel(conn: sqlite3.Connection, usuario: str) -> dict:
 
     ligados = {r[0] for r in conn.execute("SELECT cliente FROM contratos_cliente WHERE ligado = 1")}
     servicos = []
-    linhas = conn.execute(
-        "SELECT * FROM os WHERE identificacao = 'pendente' OR EXISTS (SELECT 1 FROM itens i WHERE i.os = os.os "
-        "AND i.fase NOT IN ('fim', 'reprovado')) OR atualizada_em >= datetime('now', '-30 days') "
-        "ORDER BY visita_em DESC, coletada_em DESC, os DESC").fetchall()  # visita mais recente no topo
+    linhas = conn.execute(f"{selecao} ORDER BY visita_em DESC, coletada_em DESC, os DESC", (corte,)).fetchall()
     sem_itens = 0
     for o in linhas:
         its = itens_por_os.get(o["os"], [])

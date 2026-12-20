@@ -23,7 +23,7 @@ import json
 import os
 import sys
 
-from . import agente, auth, banco, coleta, historico, seed
+from . import agente, audio, auth, banco, coleta, historico, seed
 from .central import Central
 from .config import carregar
 
@@ -58,6 +58,9 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--os", required=True, help="números das OS separados por vírgula")
     r.add_argument("--motivo", required=True)
     r.add_argument("--por", default="admin", help="quem reabre (fica na trilha)")
+    lixo = sub.add_parser("audios-orfaos", help="mostra órfãos antigos; não apaga sem --apagar")
+    lixo.add_argument("--dias", type=int, default=30)
+    lixo.add_argument("--apagar", action="store_true")
     a = p.parse_args(argv)
 
     cfg = carregar()
@@ -69,7 +72,7 @@ def main(argv: list[str] | None = None) -> int:
         from .api import criar_app
         conn.close()
         uvicorn.run(criar_app(cfg), host=cfg.host, port=cfg.porta, log_level="info", proxy_headers=False,
-                    server_header=False)
+                    server_header=False, access_log=False)
         return 0
     if a.cmd == "seed-esboco" and a.remover:
         print(json.dumps(seed.remover(conn), ensure_ascii=False))
@@ -80,14 +83,15 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if a.cmd == "usuario":
         if a.desativar:
-            conn.execute("UPDATE usuarios SET ativo = 0 WHERE usuario = ?", (a.usuario,))
+            conn.execute("UPDATE usuarios SET ativo = 0, sessao_versao = sessao_versao + 1 "
+                         "WHERE usuario = ?", (a.usuario.lower(),))
             print("desativado")
             return 0
         senha = os.environ.get("SERVMAT_SENHA") or getpass.getpass("Senha (10+ caracteres): ")
         conn.execute(
             "INSERT INTO usuarios (usuario, nome, admin, senha_hash) VALUES (?,?,?,?) "
             "ON CONFLICT(usuario) DO UPDATE SET nome = excluded.nome, admin = excluded.admin, "
-            "senha_hash = excluded.senha_hash, ativo = 1",
+            "senha_hash = excluded.senha_hash, ativo = 1, sessao_versao = usuarios.sessao_versao + 1",
             (a.usuario.lower(), a.nome, int(a.admin), auth.hash_senha(senha)))
         banco.garantir_rota(conn)
         print(f"usuário {a.usuario.lower()} pronto{' (administrador)' if a.admin else ''}")
@@ -119,6 +123,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if a.cmd == "reabrir":
         print(json.dumps(agente.reabrir(conn, a.os.split(","), a.motivo, a.por), ensure_ascii=False))
+        return 0
+    if a.cmd == "audios-orfaos":
+        print(json.dumps(audio.limpar_orfaos(cfg.pasta_audios, conn, a.dias, a.apagar), ensure_ascii=False))
         return 0
     if a.cmd == "coleta":
         rel = coleta.coletar(conn, Central(cfg.central_url, cfg.central_token), cfg.coleta_cfg())

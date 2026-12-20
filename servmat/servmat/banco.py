@@ -54,7 +54,8 @@ CREATE TABLE IF NOT EXISTS itens (
   reprovado_em   TEXT,
   versao         INTEGER NOT NULL DEFAULT 1,
   sugerido_por   TEXT NOT NULL,
-  criado_em      TEXT NOT NULL
+  criado_em      TEXT NOT NULL,
+  geracao_envio  TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS itens_os ON itens(os);
 CREATE INDEX IF NOT EXISTS itens_fase ON itens(fase);
@@ -79,7 +80,8 @@ CREATE TABLE IF NOT EXISTS usuarios (
   nome        TEXT NOT NULL,
   admin       INTEGER NOT NULL DEFAULT 0 CHECK (admin IN (0, 1)),
   senha_hash  TEXT NOT NULL,
-  ativo       INTEGER NOT NULL DEFAULT 1 CHECK (ativo IN (0, 1))
+  ativo       INTEGER NOT NULL DEFAULT 1 CHECK (ativo IN (0, 1)),
+  sessao_versao INTEGER NOT NULL DEFAULT 1
 );
 
 -- Níveis da rota em edição (tela "Níveis de aprovação"). Cada gravação vira uma versão em `rotas`.
@@ -134,6 +136,8 @@ CREATE TABLE IF NOT EXISTS envios (
   destino        TEXT NOT NULL,
   texto          TEXT NOT NULL,
   estado         TEXT NOT NULL CHECK (estado IN ('PENDENTE', 'ENVIADO', 'FALHOU', 'INCERTO', 'SIMULADO')),
+  itens_ids      TEXT NOT NULL DEFAULT '[]',
+  itens_geracoes TEXT NOT NULL DEFAULT '[]',
   recibo         TEXT NOT NULL DEFAULT '',
   motivo         TEXT NOT NULL DEFAULT '',
   tentativas     INTEGER NOT NULL DEFAULT 0,
@@ -196,6 +200,22 @@ def criar(conn: sqlite3.Connection) -> None:
     # Bancos criados antes de 26/11/2026 não têm visita_em: a coluna entra vazia e a próxima coleta preenche.
     if "visita_em" not in {r[1] for r in conn.execute("PRAGMA table_info(os)")}:
         conn.execute("ALTER TABLE os ADD COLUMN visita_em TEXT NOT NULL DEFAULT ''")
+    with Transacao(conn):
+        if "sessao_versao" not in {r[1] for r in conn.execute("PRAGMA table_info(usuarios)")}:
+            conn.execute("ALTER TABLE usuarios ADD COLUMN sessao_versao INTEGER NOT NULL DEFAULT 1")
+        envios_colunas = {r[1] for r in conn.execute("PRAGMA table_info(envios)")}
+        for coluna in ("itens_ids", "itens_geracoes"):
+            if coluna not in envios_colunas:
+                conn.execute(f"ALTER TABLE envios ADD COLUMN {coluna} TEXT NOT NULL DEFAULT '[]'")
+        if "geracao_envio" not in {r[1] for r in conn.execute("PRAGMA table_info(itens)")}:
+            conn.execute("ALTER TABLE itens ADD COLUMN geracao_envio TEXT NOT NULL DEFAULT ''")
+        # SQLite pode reutilizar o id de uma linha removida. Cada nascimento de
+        # item tem uma identidade de envio independente, mesmo com o mesmo id.
+        conn.execute("UPDATE itens SET geracao_envio = lower(hex(randomblob(16))) WHERE geracao_envio = ''")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS itens_geracao_envio ON itens(geracao_envio)")
+        conn.execute("CREATE TRIGGER IF NOT EXISTS itens_nova_geracao_envio AFTER INSERT ON itens "
+                     "WHEN NEW.geracao_envio = '' BEGIN UPDATE itens SET geracao_envio = lower(hex(randomblob(16))) "
+                     "WHERE id = NEW.id; END")
 
 
 class Transacao:

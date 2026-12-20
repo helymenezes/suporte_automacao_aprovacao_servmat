@@ -40,24 +40,25 @@ def _unb64(s: str) -> bytes:
     return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
 
 
-def emitir_sessao(usuario: str, segredo: bytes, ttl_s: int = 12 * 3600, agora: float | None = None) -> str:
-    exp = int((agora or time.time()) + ttl_s)
-    corpo = f"{_b64(usuario.encode())}.{exp}"
+def emitir_sessao(usuario: str, segredo: bytes, ttl_s: int = 12 * 3600, agora: float | None = None,
+                  *, versao: int = 1) -> str:
+    exp = int((time.time() if agora is None else agora) + ttl_s)
+    corpo = f"{_b64(usuario.encode())}.{exp}.{versao}"
     sig = hmac.new(segredo, corpo.encode(), hashlib.sha256).digest()
     return f"{corpo}.{_b64(sig)}"
 
 
-def ler_sessao(token: str | None, segredo: bytes, agora: float | None = None) -> str | None:
-    if not token or token.count(".") != 2:
-        return None
-    u, exp, sig = token.split(".")
-    esperado = hmac.new(segredo, f"{u}.{exp}".encode(), hashlib.sha256).digest()
+def ler_sessao(token: str | None, segredo: bytes, agora: float | None = None) -> tuple[str, int] | None:
+    if not token or len(token) > 256 or token.count(".") != 3:
+        return None  # sessões emitidas antes desta migração precisam de novo login
+    u, exp, versao, sig = token.split(".")
+    esperado = hmac.new(segredo, f"{u}.{exp}.{versao}".encode(), hashlib.sha256).digest()
     try:
         if not hmac.compare_digest(_unb64(sig), esperado):
             return None
-        if int(exp) < (agora or time.time()):
+        if int(exp) <= (time.time() if agora is None else agora) or int(versao) < 1:
             return None
-        return _unb64(u).decode()
+        return _unb64(u).decode(), int(versao)
     except (ValueError, UnicodeDecodeError):
         return None
 
