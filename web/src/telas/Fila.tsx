@@ -48,11 +48,6 @@ export function Fila({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) {
   }, [carregar]);
 
   const servicos = painel?.servicos ?? [];
-  const todosItens = useMemo(() => servicos.flatMap((s) => s.itens), [servicos]);
-  // Sem escolha, o detalhe abre no primeiro item que espera a decisão de quem está vendo.
-  const sel: Item | undefined = todosItens.find((i) => i.id === selId) ?? todosItens.find((i) => i.minha_vez) ?? todosItens[0];
-  const svSel: Servico | undefined = servicos.find((s) => s.os === sel?.os);
-
   const filtrados = useMemo(() => {
     const q = f.busca.trim().toLowerCase();
     const passaItem = (i: Item) => (!f.fase || i.fase_chave === f.fase) && (!f.cls || i.cls === f.cls) && (!f.nat || i.natureza === f.nat);
@@ -62,6 +57,14 @@ export function Fila({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) {
       (s.itens.length ? s.itens.some(passaItem) : !f.cls && !f.nat && (!f.fase || f.fase === "relatorio")) &&
       (!q || [s.os, s.equipamento, s.area, ...s.itens.map((i) => i.item)].join(" ").toLowerCase().includes(q)));
   }, [servicos, f]);
+
+  // O detalhe só mostra item da lista filtrada (correção feita na VPS em 13/12): filtro que esconde a OS
+  // não pode deixar decidir um item fora da vista. Sem escolha, abre no primeiro item da vez de quem está vendo.
+  const visiveis = useMemo(() => filtrados.flatMap((s) => s.itens), [filtrados]);
+  const sel: Item | undefined = visiveis.find((i) => i.id === selId) ?? visiveis.find((i) => i.minha_vez) ?? visiveis[0];
+  const svSel: Servico | undefined = filtrados.find((s) => s.os === sel?.os);
+  // Trocar de item (por clique, filtro ou nova versão) não leva a observação nem o erro do item anterior.
+  useEffect(() => { setObs(""); setErroAcao(""); }, [sel?.id, sel?.versao]);
 
   const todosAbertos = filtrados.length > 0 && filtrados.every((s) => abertos.has(s.os));
   const totalItens = filtrados.reduce((t, s) => t + s.itens.length, 0);
