@@ -15,8 +15,9 @@ COPY servmat/requirements.txt .
 RUN pip install --no-cache-dir fastapi==0.115.6 uvicorn==0.34.0 pydantic==2.10.4
 COPY servmat/servmat ./servmat
 COPY servmat/config ./config
+COPY deploy/servmat/backup_sqlite.py /app/backup_sqlite.py
 COPY --from=web /web/dist /app/web/dist
 ENV SERVMAT_WEB=/app/web/dist
-HEALTHCHECK --interval=60s --timeout=5s CMD curl -fsS "http://${SERVMAT_HOST:-127.0.0.1}:${SERVMAT_PORTA:-8792}/health" || exit 1
+HEALTHCHECK --interval=60s --timeout=5s CMD curl -fsS "http://127.0.0.1:${SERVMAT_PORTA:-8792}/health" || exit 1
 ENTRYPOINT ["python", "-m", "servmat"]
 CMD ["servico"]
