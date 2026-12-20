@@ -92,12 +92,19 @@ main.fila { padding: 16px 32px 40px; display: flex; flex-direction: column; gap:
   main.fila { padding: 12px 16px 24px; }
 }
 
-/* cartões de fase */
-.fases { display: flex; flex-wrap: wrap; gap: 10px; }
-.fase { flex: 1 1 140px; min-height: 96px; text-align: left; cursor: pointer; border-radius: var(--raio); padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; border: 2px solid var(--linha); background: #fff; transition: border-color 160ms var(--suave), background-color 160ms var(--suave); }
+/* filtro por fase: uma linha de botões com a contagem ao lado do nome */
+.fases { display: flex; flex-wrap: wrap; gap: 8px; }
+.fase { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; cursor: pointer; border-radius: 999px; border: 1px solid var(--linha); background: #fff; font-weight: 600; color: var(--tinta); transition: border-color 160ms var(--suave), background-color 160ms var(--suave), color 160ms var(--suave); }
 .fase:hover { border-color: var(--teal-claro); }
-.fase[aria-pressed="true"] { border-color: var(--teal); background: var(--sel); }
-.fase .qtd { font-size: 32px; line-height: 36px; }
+.fase .qtd { font-family: inherit; font-size: var(--t-body); line-height: 20px; font-weight: 700; color: var(--teal-esc); }
+.fase .qtd.zero { font-weight: 500; color: var(--sub); }
+.fase .rotulo { color: inherit; font-size: var(--t-body); }
+.fase[aria-pressed="true"], .fase[aria-pressed="true"] .qtd { border-color: var(--teal); background: var(--teal); color: #fff; }
+
+/* filtros da fila: sem cartão; os rótulos ficam no texto de cada campo */
+.barra-filtros { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.barra-filtros .campo { flex: 0 1 210px; }
+.barra-filtros .campo.largo { flex: 1 1 320px; }
 
 /* filtros */
 .filtros { background: #fff; border: 1px solid var(--linha); border-radius: var(--raio); padding: 14px 16px; display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end; }
@@ -125,8 +132,8 @@ main.fila { padding: 16px 32px 40px; display: flex; flex-direction: column; gap:
 .lista { flex: 999 1 560px; min-width: 0; background: #fff; border: 1px solid var(--linha); border-radius: var(--raio); overflow: hidden; }
 .lista-topo { padding: 12px 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--linha); }
 .rolagem { overflow-x: auto; }
-.tabela { min-width: 940px; }
-.linha-sv, .cab-sv { display: grid; grid-template-columns: 124px minmax(0, 0.6fr) minmax(0, 1.7fr) minmax(0, 1fr) minmax(0, 1fr) 156px 100px; gap: 10px; padding: 6px 16px; align-items: center; }
+.tabela { min-width: 720px; }
+.linha-sv, .cab-sv { display: grid; grid-template-columns: 136px minmax(0, 1.2fr) minmax(0, 1.5fr) 150px 96px; gap: 12px; padding: 8px 16px; align-items: center; }
 .cab-sv { padding-top: 8px; padding-bottom: 8px; background: var(--claro); font-size: var(--t-sm); line-height: 18px; font-weight: 600; color: var(--sub); }
 .servico { border-top: 1px solid var(--linha); background: #fff; transition: background-color 160ms var(--suave); }
 .servico:hover { background: var(--sel-leve); }
@@ -186,7 +193,16 @@ main.fila { padding: 16px 32px 40px; display: flex; flex-direction: column; gap:
 .conf-Alta { color: var(--ok); } .conf-Média { color: var(--atencao); } .conf-Baixa { color: var(--erro); }
 
 /* painel de detalhe */
-.detalhe { flex: 1 1 380px; min-width: 0; background: #fff; border: 1px solid var(--linha); border-radius: var(--raio); padding: 18px; display: flex; flex-direction: column; gap: 18px; }
+.detalhe { flex: 1 1 380px; min-width: 0; background: #fff; border: 1px solid var(--linha); border-radius: var(--raio); padding: 18px; display: flex; flex-direction: column; gap: 16px; }
+.det-topo { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; }
+.det-nome { margin: 0; font-size: var(--t-h); line-height: 22px; font-weight: 700; }
+/* O que não decide o item fica recolhido. */
+details.mais { border-top: 1px solid var(--linha); }
+details.mais summary { min-height: 44px; display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; color: var(--teal); list-style: none; }
+details.mais summary::-webkit-details-marker { display: none; }
+details.mais summary::before { content: "▸"; font-size: var(--t-sm); }
+details.mais[open] summary::before { content: "▾"; }
+.decidir { display: flex; flex-direction: column; gap: 10px; padding-top: 14px; border-top: 1px solid var(--linha); }
 /* Em tela larga o detalhe acompanha a rolagem da lista, para a decisão ficar sempre à mão. */
 @media (min-width: 1100px) {
   .detalhe { position: sticky; top: 16px; max-height: calc(100dvh - 32px); overflow-y: auto; overscroll-behavior: contain; }
