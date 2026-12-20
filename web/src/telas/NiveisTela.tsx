@@ -65,6 +65,17 @@ export function NiveisTela({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) 
     }
   }
 
+  async function ligarLicao(id: number, ativa: boolean) {
+    setErro("");
+    try {
+      await api.ligarLicao(id, ativa);
+      // Não usa carregar(): ele descartaria níveis editados e ainda não gravados.
+      setDados((d) => d && { ...d, licoes: d.licoes.map((l) => (l.id === id ? { ...l, ativa } : l)) });
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : "Falha ao gravar.");
+    }
+  }
+
   const ativos = lista.filter((n) => n.ativo);
   const humano = (n: Nivel) => `${nomes[n.usuario ?? ""] ?? "[aprovador]"} · ${n.papel}`;
   const rotas = [
@@ -133,6 +144,24 @@ export function NiveisTela({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) 
             </div>
           ))}
           <p className="sub" style={{ margin: 0 }}>Todo nível pode aprovar, reprovar ou devolver com observação. Só o 1º nível corrige a classificação e devolve ao agente. Remover um nível não apaga o histórico do que ele já decidiu.</p>
+
+          <section aria-label="Lições do agente" style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 16 }}>
+            <h2>Lições do agente</h2>
+            <span className="sub">Cada "Devolver ao agente" vira uma lição para as próximas OS do mesmo cliente. Desligar não apaga.</span>
+            {dados && !dados.licoes.length && <p className="caixa-info">Nenhuma lição ainda.</p>}
+            {(dados?.licoes ?? []).map((l) => (
+              <div key={l.id} style={{ display: "flex", alignItems: "center", gap: 12, paddingTop: 8, borderTop: "1px solid var(--linha)", opacity: l.ativa ? 1 : 0.6 }}>
+                <div style={{ display: "flex", flexDirection: "column", gap: 2, flex: 1, minWidth: 0 }}>
+                  <span style={{ fontWeight: 600 }}>{l.texto}</span>
+                  <span className="sub">{l.cliente} · OS {l.os}{l.item ? ` · ${l.item}` : ""} · {l.quem_nome}, {l.criada_em.slice(8, 10)}/{l.criada_em.slice(5, 7)}</span>
+                </div>
+                {ed ? (
+                  <button type="button" className="alterna alterna-contrato" style={{ minWidth: 120 }} aria-pressed={l.ativa}
+                    onClick={() => ligarLicao(l.id, !l.ativa)}>{l.ativa ? "● Ligada" : "Desligada"}</button>
+                ) : <span className="p12" style={{ fontWeight: 700, color: l.ativa ? "var(--ok)" : "var(--sub)" }}>{l.ativa ? "● Ligada" : "Desligada"}</span>}
+              </div>
+            ))}
+          </section>
         </section>
 
         <aside style={{ flex: "1 1 380px", minWidth: 0, display: "flex", flexDirection: "column", gap: 16 }}>

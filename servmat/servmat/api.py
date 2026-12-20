@@ -59,6 +59,10 @@ class Rota(BaseModel):
     contratos: dict[str, bool] = {}
 
 
+class EstadoLicao(BaseModel):
+    ativa: bool
+
+
 class Registro(BaseModel):
     campos: dict[str, str | None]
 
@@ -202,7 +206,7 @@ def criar_app(cfg: Config) -> FastAPI:
     def decidir(item_id: int, d: Decisao, u=Depends(usuario_atual), conn: sqlite3.Connection = Depends(conexao)):
         rotas = banco.rotas_por_versao(conn)
         with banco.Transacao(conn):
-            it = conn.execute("SELECT itens.*, os.tecnico FROM itens JOIN os USING (os) WHERE id = ?",
+            it = conn.execute("SELECT itens.*, os.tecnico, os.cliente FROM itens JOIN os USING (os) WHERE id = ?",
                               (item_id,)).fetchone()
             if it is None:
                 raise HTTPException(404, "Item não encontrado.")
@@ -225,6 +229,9 @@ def criar_app(cfg: Config) -> FastAPI:
                              "rodada = rodada + (identificacao != 'pendente') WHERE os = ?",
                              (banco.agora(), it["os"]))
                 dados["rodada_nova"] = conn.execute("SELECT rodada FROM os WHERE os = ?", (it["os"],)).fetchone()[0]
+                # O motivo vira lição do cliente: o agente aplica nas próximas OS desse cliente.
+                conn.execute("INSERT INTO licoes (cliente, texto, os, item, quem, criada_em) VALUES (?,?,?,?,?,?)",
+                             (it["cliente"], d.obs.strip(), it["os"], it["item"], u["usuario"], banco.agora()))
             banco.evento(conn, it["os"], "decisao", u["usuario"], item_id, regras.nome_fase(it["fase"], it["nivel_pos"]),
                          regras.nome_fase(r.fase, r.pos), d.obs.strip(), dados)
         return {"id": item_id, "fase": r.fase, "fase_nome": regras.nome_fase(r.fase, r.pos)}
@@ -351,8 +358,23 @@ def criar_app(cfg: Config) -> FastAPI:
                           {"HGG", "CAMIL", "IBIS", "BLEND", "HEJ"})
         contratos = [{"cliente": c, "ligado": bool(ligados.get(c)), "tem_catalogo": c in catalogo and c == "HGG"}
                      for c in clientes]
+        # ponytail: últimas 200 lições; paginar se a lista crescer além disso.
+        licoes = [dict(r, ativa=bool(r["ativa"]), quem_nome=nomes.get(r["quem"], r["quem"])) for r in conn.execute(
+            "SELECT id, cliente, texto, os, item, quem, ativa, criada_em FROM licoes ORDER BY id DESC LIMIT 200")]
         return {"versao": versao, "niveis": niveis, "usuarios": usuarios, "contratos": contratos,
-                "pode_editar": bool(u["admin"])}
+                "licoes": licoes, "pode_editar": bool(u["admin"])}
+
+    @app.post("/api/licoes/{licao_id}")
+    def ligar_licao(licao_id: int, d: EstadoLicao, u=Depends(admin), conn: sqlite3.Connection = Depends(conexao)):
+        with banco.Transacao(conn):
+            r = conn.execute("SELECT os, ativa FROM licoes WHERE id = ?", (licao_id,)).fetchone()
+            if r is None:
+                raise HTTPException(404, "Lição não encontrada.")
+            if bool(r["ativa"]) != d.ativa:
+                conn.execute("UPDATE licoes SET ativa = ? WHERE id = ?", (int(d.ativa), licao_id))
+                banco.evento(conn, r["os"], "licao_ligada" if d.ativa else "licao_desligada", u["usuario"],
+                             dados={"licao": licao_id})
+        return {"id": licao_id, "ativa": d.ativa}
 
     @app.put("/api/niveis")
     def salvar_niveis(d: Rota, u=Depends(admin), conn: sqlite3.Connection = Depends(conexao)):
@@ -550,8 +572,11 @@ def montar_painel(conn: sqlite3.Connection, usuario: str, *, pode_migrar: bool =
     selecao = ("SELECT os.* FROM os WHERE identificacao = 'pendente' "
                "OR EXISTS (SELECT 1 FROM itens i WHERE i.os = os.os AND i.fase NOT IN ('fim', 'reprovado')) "
                "OR atualizada_em >= ?")
-    for r in conn.execute(f"SELECT itens.* FROM itens JOIN ({selecao}) AS visiveis USING (os) ORDER BY itens.id",
-                          (corte,)):
+    # Item devolvido ao agente fica com ele até a nova identificação: sai do painel e só conta em "com o agente".
+    # Itens da mesma OS que estão com uma pessoa seguem visíveis.
+    for r in conn.execute(f"SELECT itens.* FROM itens JOIN ({selecao}) AS visiveis USING (os) "
+                          "WHERE NOT (itens.fase = 'relatorio' AND visiveis.identificacao = 'pendente') "
+                          "ORDER BY itens.id", (corte,)):
         d = dict(r)
         d.pop("geracao_envio", None)
         rota = regras.rota_do_item(rotas.get(d["rota_versao"], []), d["cls"])
@@ -575,20 +600,19 @@ def montar_painel(conn: sqlite3.Connection, usuario: str, *, pode_migrar: bool =
     ligados = {r[0] for r in conn.execute("SELECT cliente FROM contratos_cliente WHERE ligado = 1")}
     servicos = []
     linhas = conn.execute(f"{selecao} ORDER BY visita_em DESC, coletada_em DESC, os DESC", (corte,)).fetchall()
-    sem_itens = 0
+    sem_itens = aguardando = 0
     for o in linhas:
         its = itens_por_os.get(o["os"], [])
-        if not its and o["identificacao"] == "feita":
-            sem_itens += 1  # identificada sem nada a comprar (ex.: PMOC de rotina): fora da fila
+        if not its:
+            if o["identificacao"] == "pendente":
+                aguardando += 1  # com o agente (nova ou devolvida): volta quando ele identificar
+            else:
+                sem_itens += 1  # identificada sem nada a comprar (ex.: PMOC de rotina): fora da fila
             continue
-        if its:
-            fase, pos = regras.fase_servico(its)
-            cls_nome, cls_sub = regras.resumo_classificacao([i["cls"] for i in its])
-            acomp = regras.etapas_servico(its, o["prog_txt"], pedidos.situacao_para_etapas(conn, o["os"]))
-            mix = regras.mix_natureza([i["natureza"] for i in its])
-        else:
-            fase, pos, cls_nome, cls_sub, mix = "relatorio", None, "A definir", "", "Aguardando o agente"
-            acomp = regras.etapas_aguardando_agente(o["prog_txt"])
+        fase, pos = regras.fase_servico(its)
+        cls_nome, cls_sub = regras.resumo_classificacao([i["cls"] for i in its])
+        acomp = regras.etapas_servico(its, o["prog_txt"], pedidos.situacao_para_etapas(conn, o["os"]))
+        mix = regras.mix_natureza([i["natureza"] for i in its])
         servicos.append({
             "os": o["os"], "cliente": o["cliente"], "area": o["area"], "equipamento": o["equipamento"],
             "tipo": o["tipo"], "tecnico": o["tecnico"], "origem": o["origem"], "relato": o["relato"],
@@ -609,6 +633,5 @@ def montar_painel(conn: sqlite3.Connection, usuario: str, *, pode_migrar: bool =
                       "qtd": contagem.get(("nivel", k), 0)})
     for f in ("whats", "pedido", "fim", "reprovado"):
         fases.append({"chave": f, "nome": regras.NOME_FASE[f], "quem": regras.QUEM_FASE[f], "qtd": contagem.get((f, None), 0)})
-    aguardando = sum(1 for s in servicos if not s["itens"])
     return {"gerado_em": banco.agora(), "rota_versao": versao_atual, "fases": fases,
             "aguardando_agente": aguardando, "sem_itens": sem_itens, "servicos": servicos}

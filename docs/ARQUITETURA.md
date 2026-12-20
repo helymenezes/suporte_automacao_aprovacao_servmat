@@ -13,7 +13,7 @@ Acompanhamento do Pedido, Níveis de aprovação e Avaliação no celular.
 | S-D3 | **O agente só sugere.** O máximo que ele faz é pôr o item no 1º nível. Aprovar, devolver e reprovar só por pessoa autenticada no painel. | Sem modelo no caminho do clique (como D-06). |
 | S-D4 | Toda sugestão traz `evidencia`, conferida no servidor contra o relato e o campo "Utilizou peça" (sem acento, pontuação e caixa). | Barra item inventado pelo modelo. |
 | S-D5 | Identificação idempotente por `(OS, hash do relato, rodada)`. Relato mudou → `409` e nova leitura. | Repetir a agenda não duplica itens. |
-| S-D6 | "Devolver ao agente" (1º nível) abre uma **rodada nova** da OS com o motivo, que o agente recebe em `devolucoes_do_nivel_1`. Nos outros níveis, devolver volta um nível. | O Hely corrige o agente sem sair do painel. |
+| S-D6 | "Devolver ao agente" (1º nível) abre uma **rodada nova** da OS com o motivo, que o agente recebe em `devolucoes_do_nivel_1`. O motivo também vira **lição do cliente** (tabela `licoes`), enviada em `licoes_do_cliente` nas próximas OS desse cliente. Enquanto o agente não reidentifica, o item devolvido sai do painel e só conta em "OS com o agente". Nos outros níveis, devolver volta um nível. | O Hely corrige o agente sem sair do painel. |
 | S-D7 | Relato corrigido no Auvo: sem decisão humana → apaga as sugestões e volta para o agente; com decisão → só alerta na trilha. | Não apaga trabalho de pessoa. |
 | S-D8 | Concorrência otimista: toda decisão manda a `versao` do item; diferente → `409`. | Duas pessoas podem estar com a tela aberta ao mesmo tempo. |
 | S-D9 | Técnico autor = aprovador do nível (ex.: OS 82447493, Renato Bonfim) → a decisão exige observação. | Aviso do esboço transformado em regra. |

@@ -166,6 +166,20 @@ CREATE TABLE IF NOT EXISTS integracoes (
   resumo     TEXT NOT NULL DEFAULT ''
 );
 
+-- Lições do agente: cada "Devolver ao agente" do 1º nível vira uma lição do cliente da OS.
+-- O agente recebe as ativas junto com os pendentes; o administrador desliga (sem apagar) as que não valem mais.
+CREATE TABLE IF NOT EXISTS licoes (
+  id         INTEGER PRIMARY KEY,
+  cliente    TEXT NOT NULL,
+  texto      TEXT NOT NULL CHECK (length(texto) BETWEEN 1 AND 2000),
+  os         TEXT NOT NULL,
+  item       TEXT NOT NULL DEFAULT '',
+  quem       TEXT NOT NULL,
+  ativa      INTEGER NOT NULL DEFAULT 1 CHECK (ativa IN (0, 1)),
+  criada_em  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS licoes_cliente ON licoes(cliente, ativa);
+
 CREATE TABLE IF NOT EXISTS identificacoes (
   id           INTEGER PRIMARY KEY,
   chave        TEXT NOT NULL UNIQUE,
