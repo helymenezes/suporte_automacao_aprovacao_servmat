@@ -29,8 +29,9 @@ Variáveis exigidas no ambiente (cofre do OpenClaw): `SERVMAT_URL` e `SERVMAT_AG
 3. Para **cada** OS da lista, leia `relato` e `utilizou` (resposta do campo "Utilizou peça" do Auvo) e monte o JSON
    abaixo. Se a OS tiver `devolucoes_do_nivel_1`, é uma **correção pedida pelo Hely**: leia **todos** os motivos e
    corrija só os pontos devolvidos. Não repita itens que já estão em `ja_registrados`.
-   Antes de montar o JSON, leia também `licoes_do_cliente`: são correções que o Nível 1 já fez em **outras OS do
-   mesmo cliente** (`texto`, e o `item` e a `os` em que a correção nasceu). Aplique a lição quando o caso for o
+   Se a OS trouxer `licoes_do_cliente` (ausente ou vazia = nenhuma lição), leia antes de montar o JSON: são
+   correções que o Nível 1 já fez em **outras OS do mesmo cliente** (`texto`, e o `item` e a `os` em que a
+   correção nasceu). Aplique a lição quando o caso for o
    mesmo (mesmo item ou mesma situação); quando não for, ignore. A lição nunca autoriza item que não está no relato
    nem dispensa a `evidencia`, e não vale para outro cliente. Lição mais recente vem primeiro e vence a mais antiga
    quando as duas se contradizem.
