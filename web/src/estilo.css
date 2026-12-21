@@ -210,6 +210,7 @@ details.mais[open] summary::before { content: "▾"; }
 .detalhe .campo, .cel .campo { flex: 0 0 auto; }
 .detalhe blockquote { margin: 0; padding: 10px 12px; background: var(--claro); border-radius: var(--raio-p); }
 .detalhe .os-titulo { font-size: 28px; line-height: 32px; letter-spacing: -0.01em; }
+.link-auvo { font-weight: 700; font-size: var(--t-body); text-underline-offset: 3px; }
 .detalhe h3.rotulo { color: var(--tinta); font-size: var(--t-body); font-weight: 700; }
 .trilha-linha { display: flex; gap: 10px; align-items: baseline; justify-content: space-between; padding: 6px 0; border-top: 1px solid var(--linha); }
 .aviso { font-weight: 700; color: var(--atencao); }

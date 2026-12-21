@@ -5,8 +5,8 @@ const ABAS = [
   { href: "/", nome: "Fila de aprovação" },
   { href: "/pedido", nome: "Acompanhamento do Pedido" },
   { href: "/niveis", nome: "Níveis de aprovação" },
-  { href: "/celular", nome: "Tela do celular" },
 ];
+// ponytail: a tela do celular não tem aba; abre sozinha no telefone (main.tsx) ou direto em /celular.
 
 /** Topo das telas de mesa: marca, abas e conta numa linha; abaixo, o nome da tela e a situação (`pilulas`) em texto. */
 export function Cabecalho({ eu, aoSair, pilulas }: { eu: Usuario; aoSair: () => void; pilulas?: ReactNode }) {

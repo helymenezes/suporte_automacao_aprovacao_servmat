@@ -301,11 +301,13 @@ function Detalhe(p: {
     <aside id="painel-detalhe" aria-label="Detalhe do item" className="detalhe">
       <div className="det-topo">
         <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
-          <span className="os-titulo nunito num">OS {s.os}</span>
-          <span className="sub">
-            {s.cliente} · {s.equipamento || "Equipamento não informado"} · {s.area}
-            {s.tem_link && <> · <a href={api.linkAuvo(s.os)} target="_blank" rel="noopener noreferrer" style={{ fontWeight: 600 }}>Abrir no Auvo</a></>}
-          </span>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "4px 16px", alignItems: "baseline" }}>
+            <span className="os-titulo nunito num">OS {s.os}</span>
+            {s.tem_link
+              ? <a className="link-auvo" href={api.linkAuvo(s.os)} target="_blank" rel="noopener noreferrer">Abrir OS no Auvo ↗</a>
+              : <span className="p12 sub">Sem link do Auvo</span>}
+          </div>
+          <span className="sub">{s.cliente} · {s.equipamento || "Equipamento não informado"} · {s.area}</span>
         </div>
         <button type="button" className="icone" aria-label="Ocultar o detalhe" onClick={p.aoOcultar}>✕</button>
       </div>
