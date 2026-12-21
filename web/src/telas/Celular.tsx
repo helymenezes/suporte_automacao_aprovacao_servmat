@@ -126,10 +126,10 @@ export function Celular({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) {
     <div className="cel">
       <header className="cel-topo">
         <div style={{ display: "flex", flexDirection: "column" }}>
-          <span style={{ fontSize: 11, lineHeight: "16px", fontWeight: 600, letterSpacing: "0.08em", textTransform: "uppercase" }}>
-            {eu.niveis.length ? `Nível ${eu.niveis.join(" e ")}` : "Consulta"} · {eu.nome.split(" ")[0]}
-          </span>
           <h1>Avaliação no celular</h1>
+          <span className="quem">
+            {eu.nome.split(" ")[0]} · {eu.niveis.length ? `Nível ${eu.niveis.join(" e ")}` : "Consulta"}
+          </span>
         </div>
         <button type="button" className="pilula" onClick={aoSair}>Sair</button>
       </header>
@@ -137,7 +137,7 @@ export function Celular({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) {
       <main>
         {!s && (
           <section aria-label="Fila" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <span className="p12" style={{ fontWeight: 700 }}>Serviços aguardando você ({fila.length})</span>
+            <h2>Serviços aguardando você ({fila.length})</h2>
             {msg && <span className="ok" role="status">● {msg}</span>}
             {painel && fila.length === 0 && <p className="caixa-info">Nada para avaliar agora.</p>}
             {fila.map((f) => (
@@ -162,11 +162,11 @@ export function Celular({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) {
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
                 <button type="button" className="os-btn num" aria-controls="m-detalhe" onClick={() => setDetalhe(true)}
                   title="Apresentar o detalhe da OS">OS {s.os}</button>
-                {s.tem_link && <a href={api.linkAuvo(s.os)} target="_blank" rel="noopener noreferrer" style={{ fontWeight: 600, fontSize: 13 }}>Abrir no Auvo</a>}
+                {s.tem_link && <a href={api.linkAuvo(s.os)} target="_blank" rel="noopener noreferrer" style={{ fontWeight: 600 }}>Abrir no Auvo</a>}
               </div>
               <div style={{ display: "flex", flexDirection: "column" }}>
-                <span style={{ fontSize: 15, lineHeight: "21px", fontWeight: 700 }}>{s.equipamento || "Equipamento não informado"}</span>
-                <span className="sub" style={{ fontSize: 13, lineHeight: "18px" }}>{s.cliente} · {s.area} · {s.tipo}</span>
+                <span style={{ fontSize: "var(--t-h)", lineHeight: "22px", fontWeight: 700 }}>{s.equipamento || "Equipamento não informado"}</span>
+                <span className="p12 sub">{s.cliente} · {s.area} · {s.tipo}</span>
               </div>
               <div style={{ display: "flex", gap: 8 }}>
                 <button type="button" className="btn fino" style={{ flex: "1 1 0", whiteSpace: "nowrap", padding: "0 8px" }} aria-expanded={acomp} aria-controls="m-acomp"
@@ -183,17 +183,17 @@ export function Celular({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) {
             </section>
 
             <section aria-label="Materiais, peças e serviços" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-              <span className="p12" style={{ fontWeight: 700 }}>Materiais, peças e serviços ({s.itens.length}) · toque para avaliar</span>
+              <h2>Materiais, peças e serviços ({s.itens.length}) · toque para avaliar</h2>
               {s.itens.map((i) => (
                 <button key={i.id} type="button" className="item-cel" aria-pressed={i.id === x.id}
                   onClick={() => { setItemSel(i.id); setDecisao(""); setObs(""); setErro(""); limparAudio(); }}>
                   <span style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
-                    <span style={{ fontWeight: 700, fontSize: 14, lineHeight: "19px" }}>{i.item}</span>
+                    <span style={{ fontWeight: 700 }}>{i.item}</span>
                     <span className="p12 sub">{i.natureza} · {i.qtd}{i.presumida ? " (presumida)" : ""}</span>
                   </span>
                   <span style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 2, flexShrink: 0 }}>
-                    <span className={`chip ${classeCls(i.cls)}`} style={{ fontSize: 11, padding: "2px 8px" }}>{i.cls}</span>
-                    <span className="sub" style={{ fontSize: 11, lineHeight: "14px", fontWeight: 600 }}>{i.fase_nome}</span>
+                    <span className={`chip ${classeCls(i.cls)}`}>{i.cls}</span>
+                    <span className="p12 sub" style={{ fontWeight: 600 }}>{i.fase_nome}</span>
                   </span>
                 </button>
               ))}
@@ -202,10 +202,10 @@ export function Celular({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) {
             {detalhe && (
               <section id="m-detalhe" aria-label="Detalhe do item" className="cartao" style={{ gap: 6 }}>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                  <span className="rotulo">Detalhe · {x.item}</span>
+                  <h3 className="rotulo" style={{ color: "var(--tinta)" }}>Detalhe · {x.item}</h3>
                   <button type="button" className="btn sem-borda peq" style={{ color: "var(--sub)", flexShrink: 0 }} onClick={() => setDetalhe(false)}>Ocultar ✕</button>
                 </div>
-                <blockquote style={{ margin: 0, padding: "8px 10px", background: "var(--claro)", borderRadius: 6, fontSize: 13 }}>{s.relato}</blockquote>
+                <blockquote style={{ margin: 0, padding: "8px 10px", background: "var(--claro)", borderRadius: 6 }}>{s.relato}</blockquote>
                 <span className="p12 sub">Campo "Utilizou peça" no Auvo: <strong style={{ color: "var(--tinta)" }}>{s.utilizou || "—"}</strong></span>
                 <span className={`p12 ${x.val_ok ? "ok" : "aviso"}`}>{x.val_ok ? "●" : "▲"} {x.val_txt}</span>
                 <span className="p12 sub">{x.contrato_item}</span>
@@ -217,7 +217,7 @@ export function Celular({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) {
               <>
                 {s.conflito && <span className="aviso p12">▲ Você é o técnico autor desta OS. A observação é obrigatória.</span>}
                 <section aria-label="Decisão" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                  <span className="p12" style={{ fontWeight: 700 }}>Sua decisão · {x.item}</span>
+                  <h2>Sua decisão · {x.item}</h2>
                   <div className="decisoes">
                     {OPCOES.filter((o) => !(o.acao === "aprovar" && x.pode_reclassificar && x.cls === "A definir")).map((o) => (
                       <button key={o.acao} type="button" className={`decisao d-${o.acao}`} aria-pressed={decisao === o.acao}
@@ -226,7 +226,7 @@ export function Celular({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) {
                   </div>
                 </section>
                 <div className="campo">
-                  <label htmlFor="a-obs" style={{ fontSize: 12, color: "var(--tinta)", fontWeight: 700 }}>Observação{exige ? " (obrigatória)" : ""}</label>
+                  <label htmlFor="a-obs" style={{ color: "var(--tinta)", fontWeight: 700 }}>Observação{exige ? " (obrigatória)" : ""}</label>
                   <textarea id="a-obs" rows={2} value={obs} placeholder="Motivo da reprovação ou a correção técnica" onChange={(e) => setObs(e.target.value)} />
                 </div>
                 <section aria-label="Áudio" className="cartao">
@@ -239,7 +239,7 @@ export function Celular({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) {
                   {avisoAudio && <span className="p12 sub" role="status">{avisoAudio}</span>}
                   {audioId && (
                     <div className="campo">
-                      <label htmlFor="a-transc" style={{ fontSize: 12, color: "var(--tinta)", fontWeight: 700 }}>Transcrição do áudio</label>
+                      <label htmlFor="a-transc" style={{ color: "var(--tinta)", fontWeight: 700 }}>Transcrição do áudio</label>
                       <textarea id="a-transc" rows={3} value={transcricao} placeholder="O texto do áudio aparece aqui para você conferir"
                         onChange={(e) => setTranscricao(e.target.value)} />
                       <span className="p12 sub">O áudio original fica anexado à decisão.</span>

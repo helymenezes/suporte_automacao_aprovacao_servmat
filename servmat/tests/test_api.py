@@ -81,6 +81,11 @@ def test_devolver_ao_agente_volta_para_a_fila_do_openclaw(cliente):
     pend = cliente.get("/api/agente/pendentes", headers=a).json()["pendentes"]
     p = next(x for x in pend if x["os"] == "82475965")
     assert p["devolucoes_do_nivel_1"] == ["Informe a quantidade de rolamentos"]
+    assert p["licoes_do_cliente"] == []  # a própria devolução já vem acima
+    # Com o agente: some da fila do painel e entra na contagem.
+    painel = cliente.get("/api/painel").json()
+    assert "82475965" not in [s["os"] for s in painel["servicos"]]
+    assert painel["aguardando_agente"] >= 1
     r = cliente.post("/api/agente/identificacoes", headers=a, json={
         "os": "82475965", "relato_hash": p["relato_hash"], "rodada": p["rodada"],
         "devolucao_versao": p["devolucao_versao"], "itens": [{
@@ -90,6 +95,36 @@ def test_devolver_ao_agente_volta_para_a_fila_do_openclaw(cliente):
     assert r.status_code == 200, r.text
     _, novo = _item(cliente, "82475965", "Rolamentos")
     assert (novo["fase"], novo["qtd"]) == ("nivel", "2 un")
+
+
+def test_devolucao_vira_licao_so_do_mesmo_cliente(cliente, conn):
+    h = entrar(cliente, "hely")
+    s, it = _item(cliente, "82475965", "Rolamentos")
+    assert decidir(cliente, h, it, "devolver", "Rolamento é peça: sempre Pedido de compra").status_code == 200
+    licao = dict(conn.execute("SELECT cliente, texto, os, item, quem, ativa FROM licoes").fetchone())
+    assert licao == {"cliente": s["cliente"], "texto": "Rolamento é peça: sempre Pedido de compra", "os": "82475965",
+                     "item": it["item"], "quem": "hely", "ativa": 1}
+    # Outra OS pendente do mesmo cliente recebe a lição; de outro cliente, não.
+    for num, cli in (("99000001", s["cliente"]), ("99000002", "OUTRO")):
+        conn.execute("INSERT INTO os (os, cliente, coletada_em, atualizada_em) VALUES (?, ?, '2026-12-01', '2026-12-01')",
+                     (num, cli))
+    pend = {p["os"]: p for p in cliente.get("/api/agente/pendentes?limite=25",
+                                            headers={"Authorization": f"Bearer {AGENTE}"}).json()["pendentes"]}
+    assert pend["99000001"]["licoes_do_cliente"] == [
+        {"texto": "Rolamento é peça: sempre Pedido de compra", "item": it["item"], "os": "82475965"}]
+    assert pend["99000002"]["licoes_do_cliente"] == []
+    # Tela Níveis lista; só o administrador desliga, e o desligar fica na trilha.
+    licoes = cliente.get("/api/niveis").json()["licoes"]
+    assert [(x["texto"], x["ativa"], x["quem_nome"]) for x in licoes] == [
+        ("Rolamento é peça: sempre Pedido de compra", True, "Hely R Menezes")]
+    rota = f"/api/licoes/{licoes[0]['id']}"
+    h2 = entrar(cliente, "renato")
+    assert cliente.post(rota, json={"ativa": False}, headers=h2).status_code == 403
+    h = entrar(cliente, "hely")
+    assert cliente.post(rota, json={"ativa": False}, headers=h).json() == {"id": licoes[0]["id"], "ativa": False}
+    assert conn.execute("SELECT count(*) FROM eventos WHERE tipo = 'licao_desligada'").fetchone()[0] == 1
+    pend = cliente.get("/api/agente/pendentes?limite=25", headers={"Authorization": f"Bearer {AGENTE}"}).json()
+    assert next(p for p in pend["pendentes"] if p["os"] == "99000001")["licoes_do_cliente"] == []
 
 
 def test_niveis_nova_versao_vale_para_quem_entra_depois(cliente):
@@ -135,6 +170,13 @@ def test_painel_mostra_a_visita_mais_recente_primeiro(cliente, conn):
     from datetime import datetime
     coleta.coletar(conn, c, CFG, datetime(2026, 11, 26, 6, 0))
     entrar(cliente, "hely")
+    # OS que o agente ainda não leu fica fora da lista; com um item identificado ela entra.
+    assert cliente.get("/api/painel").json()["aguardando_agente"] == 2
+    for os_num in ("91000001", "91000002"):
+        conn.execute("INSERT INTO itens (os,item,natureza,situacao,qtd,cls,conf,fase,nivel_pos,rota_versao,sugerido_por,"
+                     "criado_em) VALUES (?, 'Motor', 'Peça', 'Necessário', '1 un', 'Pedido de compra', 'Alta', 'nivel', 0, "
+                     "1, 'teste', '2026-11-26T06:00:00-03:00')", (os_num,))
+        conn.execute("UPDATE os SET identificacao = 'feita' WHERE os = ?", (os_num,))
     ordem = [s["os"] for s in cliente.get("/api/painel").json()["servicos"]]
     assert ordem[:2] == ["91000002", "91000001"]
 

@@ -1,5 +1,5 @@
 """
-Mensagens ao orçamentista pelo WhatsApp (WAHA dedicado, como no fechamento-os).
+Mensagens ao orçamentista pelo WhatsApp (WAHA dedicado, como no fechamento-os) ou pelo Telegram (teste).
 
 - Duas ações separadas, cada uma com destinatário, escopo, data e recibo: solicitação (orçamento ou Pedido de
   contrato) e cobrança.
@@ -50,10 +50,10 @@ def transporte_urllib(timeout: float = 30.0) -> Transporte:
         except urllib.error.URLError as e:
             # Sem conexão nenhuma (recusada, DNS): a mensagem com certeza não saiu.
             if isinstance(e.reason, (ConnectionRefusedError, socket.gaierror)):
-                raise FalhaEnvio(f"WAHA inacessível: {type(e.reason).__name__}") from None
-            raise EnvioIncerto("sem resposta do WAHA") from None
+                raise FalhaEnvio(f"serviço de mensagens inacessível: {type(e.reason).__name__}") from None
+            raise EnvioIncerto("sem resposta do serviço de mensagens") from None
         except (TimeoutError, OSError):
-            raise EnvioIncerto("sem resposta do WAHA") from None
+            raise EnvioIncerto("sem resposta do serviço de mensagens") from None
     return enviar
 
 
@@ -62,13 +62,15 @@ def so_digitos(t: str) -> str:
 
 
 class Waha:
-    def __init__(self, base: str, api_key: str, sessao: str = "default", transporte: Transporte | None = None):
+    def __init__(self, base: str, api_key: str, sessao: str = "default", transporte: Transporte | None = None,
+                 mencao: str = ""):
         if not base.startswith(("http://127.0.0.1", "http://localhost", "http://172.", "http://waha", "https://")):
             raise ValueError("WAHA só por rede interna ou https")
         self.base = base.rstrip("/")
         self._chave = api_key
         self.sessao = sessao
         self._enviar = transporte or transporte_urllib()
+        self.mencao = so_digitos(mencao)   # número marcado no grupo (o texto começa com @número)
 
     def _req(self, metodo: str, rota: str, corpo: dict | None = None, params: dict | None = None) -> dict:
         url = self.base + rota + ("?" + urllib.parse.urlencode(params) if params else "")
@@ -94,11 +96,36 @@ class Waha:
         return r["chatId"]
 
     def enviar_texto(self, chat_id: str, texto: str) -> str:
-        r = self._req("POST", "/api/sendText", {"session": self.sessao, "chatId": chat_id, "text": texto})
+        corpo: dict = {"session": self.sessao, "chatId": chat_id, "text": texto}
+        if self.mencao:
+            corpo["mentions"] = [f"{self.mencao}@c.us"]
+        r = self._req("POST", "/api/sendText", corpo)
         i = r.get("id")
         if isinstance(i, dict):
             i = i.get("_serialized") or i.get("id")
         return str(i or "sem-id")
+
+
+class Telegram:
+    """Mesmo contrato do Waha (chat_id + enviar_texto). O token vai só na URL da API, nunca em log ou erro."""
+
+    def __init__(self, token: str, transporte: Transporte | None = None):
+        self._token = token
+        self._enviar = transporte or transporte_urllib()
+
+    def chat_id(self, destino: str) -> str:
+        return destino
+
+    def enviar_texto(self, chat_id: str, texto: str) -> str:
+        corpo = json.dumps({"chat_id": chat_id, "text": texto, "disable_web_page_preview": True}).encode()
+        status, resp = self._enviar("POST", f"https://api.telegram.org/bot{self._token}/sendMessage",
+                                    {"Content-Type": "application/json", "Accept": "application/json"}, corpo)
+        if status >= 400:
+            raise FalhaEnvio(f"Telegram respondeu {status}")
+        try:
+            return str(json.loads(resp)["result"]["message_id"])
+        except (ValueError, KeyError, TypeError):
+            return "sem-id"
 
 
 @dataclass(frozen=True)
@@ -107,19 +134,42 @@ class ConfigEnvio:
     waha_url: str
     waha_chave: str
     waha_sessao: str
-    destino: str          # telefone ou chatId do orçamentista
+    destino: str          # telefone ou chatId (grupo @g.us) no WhatsApp; chat_id no Telegram
     nome_destino: str
+    canal: str = "whatsapp"   # whatsapp | telegram
+    telegram_token: str = ""
+    mencao: str = ""          # número do orçamentista para marcar no grupo do WhatsApp
 
 
-def texto_solicitacao(o: sqlite3.Row, itens: list[sqlite3.Row], tipo: str) -> str:
-    linhas = [f"• {i['qtd']} · {i['item']}" + (" (já aplicado: regularização)" if i["situacao"] == "Aplicado" else "")
-              for i in itens]
-    if tipo == "contrato":
-        cab = f"*Pedido de contrato* · OS {o['os']}\nCriar o Pedido e vincular à OS (itens do contrato {o['cliente']})."
+def _saudacao(agora: datetime) -> str:
+    return "bom dia" if agora.hour < 12 else ("boa tarde" if agora.hour < 18 else "boa noite")
+
+
+def texto_solicitacao(o: sqlite3.Row, itens: list, tipo: str, cfg: ConfigEnvio | None = None,
+                      urgencia: int | None = None, agora: datetime | None = None) -> str:
+    """Modelo do PCM (print de 20/12/2026): destinatário, saudação, pedido, cliente, OS, serviço, ambiente,
+    técnico, urgência e o link da OS no Auvo."""
+    agora = agora or datetime.now(banco.FUSO)
+    if cfg is not None and cfg.canal == "whatsapp" and cfg.mencao:
+        quem = "@" + so_digitos(cfg.mencao)
     else:
-        cab = f"*Solicitação de orçamento* · OS {o['os']}"
-    onde = " · ".join(x for x in (o["cliente"], o["equipamento"], o["area"]) if x)
-    return f"{cab}\n{onde}\n\n" + "\n".join(linhas) + "\n\nAprovado nos níveis internos (painel servmat)."
+        quem = cfg.nome_destino if cfg is not None else "Orçamentista"
+    def qtd(i):
+        q = (i["qtd"] or "").strip()
+        return "quantidade a confirmar" if not q or q.startswith("não informad") else q
+    servicos = [f"{qtd(i)} · {i['item']}" + (" (já aplicado: regularização)" if i["situacao"] == "Aplicado" else "")
+                for i in itens]
+    servico = f" {servicos[0]}" if len(servicos) == 1 else "\n" + "\n".join(f"• {s}" for s in servicos)
+    pedido = ("Gentileza criar o Pedido do contrato e vincular à OS:" if tipo == "contrato"
+              else "Gentileza realizar orçamento:")
+    ambiente = " · ".join(x for x in (o["area"], o["equipamento"]) if x) or "não informado"
+    linhas = [quem, f"{_saudacao(agora)}!", pedido, f"Cliente: {o['cliente']}", f"OS: {o['os']}",
+              f"Serviço:{servico}", f"Ambiente: {ambiente}", f"Técnico: {o['tecnico'] or 'não informado'}"]
+    if urgencia:
+        linhas.append("Urgência: " + "🔴" * urgencia)
+    if (o["task_url"] or "").startswith("https://"):
+        linhas.append(o["task_url"])   # decisão do Hely (20/12/2026): o link com chave vai ao orçamentista
+    return "\n".join(linhas)
 
 
 def texto_cobranca(o: sqlite3.Row, itens: list[sqlite3.Row], p: sqlite3.Row | None) -> str:
@@ -161,8 +211,12 @@ def solicitacao_legada(anteriores: list) -> bool:
 
 
 def solicitar(conn: sqlite3.Connection, cfg: ConfigEnvio, os_num: str, tipo: str, acao: str, quem: str,
-              texto: str | None, waha: Waha | None = None, rodada: int = 1) -> sqlite3.Row:
-    """Quando texto é None, monta a solicitação e reivindica seus itens sob o mesmo bloqueio."""
+              texto: str | None, waha: Waha | Telegram | None = None, rodada: int = 1,
+              urgencia: int | None = None) -> sqlite3.Row:
+    """Quando texto é None, monta a solicitação e reivindica seus itens sob o mesmo bloqueio.
+    `waha` é o canal de envio (Waha ou Telegram); sem ele, sai pelo canal da configuração."""
+    if urgencia is not None and not 1 <= urgencia <= 4:
+        raise ValueError("urgência de 1 a 4")
     agora = banco.agora()
     expirar_pendentes(conn)
     with banco.Transacao(conn):
@@ -189,24 +243,26 @@ def solicitar(conn: sqlite3.Connection, cfg: ConfigEnvio, os_num: str, tipo: str
             geracoes = sorted(it["geracao_envio"] for it in candidatos)
             digest = hashlib.sha256(json.dumps(geracoes, separators=(",", ":")).encode()).hexdigest()
             chave = f"{acao}:{os_num}:{tipo}:itens:{digest}"
-            texto = texto_solicitacao(o, candidatos, tipo)
+            texto = texto_solicitacao(o, candidatos, tipo, cfg, urgencia)
         e = conn.execute("SELECT * FROM envios WHERE chave = ?", (chave,)).fetchone()
         if e is not None and e["estado"] in ("ENVIADO", "SIMULADO", "INCERTO", "PENDENTE"):
             return e
         if e is None:
             conn.execute("INSERT INTO envios (chave, os, tipo, acao, destino, texto, estado, itens_ids, itens_geracoes, "
-                         "quem, criado_em, atualizado_em) VALUES (?,?,?,?,?,?, 'PENDENTE', ?,?,?,?,?)",
+                         "urgencia, quem, criado_em, atualizado_em) VALUES (?,?,?,?,?,?, 'PENDENTE', ?,?,?,?,?,?)",
                          (chave, os_num, tipo, acao, cfg.nome_destino or "orçamentista", texto,
-                          json.dumps(ids), json.dumps(geracoes), quem, agora, agora))
+                          json.dumps(ids), json.dumps(geracoes), urgencia or 0, quem, agora, agora))
         else:
-            conn.execute("UPDATE envios SET estado = 'PENDENTE', texto = ?, quem = ?, atualizado_em = ? WHERE chave = ?",
-                         (texto, quem, agora, chave))
-        banco.evento(conn, os_num, f"envio_{acao}", quem, dados={"tipo": tipo, "real": cfg.real})
+            conn.execute("UPDATE envios SET estado = 'PENDENTE', texto = ?, urgencia = ?, quem = ?, atualizado_em = ? "
+                         "WHERE chave = ?", (texto, urgencia or 0, quem, agora, chave))
+        banco.evento(conn, os_num, f"envio_{acao}", quem,
+                     dados={"tipo": tipo, "real": cfg.real, "canal": cfg.canal, "urgencia": urgencia})
     # O envio acontece FORA da transação: a linha PENDENTE já está gravada se o processo cair no meio.
     estado, recibo, motivo = "SIMULADO", "simulado", ""
     if cfg.real:
         try:
-            w = waha or Waha(cfg.waha_url, cfg.waha_chave, cfg.waha_sessao)
+            w = waha or (Telegram(cfg.telegram_token) if cfg.canal == "telegram"
+                         else Waha(cfg.waha_url, cfg.waha_chave, cfg.waha_sessao, mencao=cfg.mencao))
             recibo = w.enviar_texto(w.chat_id(cfg.destino), texto)
             estado = "ENVIADO"
         except FalhaEnvio as ex:

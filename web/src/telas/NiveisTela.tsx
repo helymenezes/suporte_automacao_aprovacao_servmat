@@ -65,11 +65,22 @@ export function NiveisTela({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) 
     }
   }
 
+  async function ligarLicao(id: number, ativa: boolean) {
+    setErro("");
+    try {
+      await api.ligarLicao(id, ativa);
+      // Não usa carregar(): ele descartaria níveis editados e ainda não gravados.
+      setDados((d) => d && { ...d, licoes: d.licoes.map((l) => (l.id === id ? { ...l, ativa } : l)) });
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : "Falha ao gravar.");
+    }
+  }
+
   const ativos = lista.filter((n) => n.ativo);
-  const humano = (n: Nivel) => `${nomes[n.usuario ?? ""] ?? "[aprovador]"} — ${n.papel}`;
+  const humano = (n: Nivel) => `${nomes[n.usuario ?? ""] ?? "[aprovador]"} · ${n.papel}`;
   const rotas = [
-    { nome: "Pedido", classe: "cls-Pedido", passos: ["Agente identifica e classifica"], humanos: ativos.filter((n) => n.compra).map(humano), fim: FIXOS_PEDIDO },
-    { nome: "Contrato HGG", classe: "cls-Contrato", passos: ["Agente identifica e confere o item do contrato"], humanos: ativos.filter((n) => n.contrato).map(humano), fim: FIXOS_CONTRATO },
+    { nome: "Pedido", cor: "var(--atencao-esc)", passos: ["Agente identifica e classifica"], humanos: ativos.filter((n) => n.compra).map(humano), fim: FIXOS_PEDIDO },
+    { nome: "Contrato HGG", cor: "var(--teal-esc)", passos: ["Agente identifica e confere o item do contrato"], humanos: ativos.filter((n) => n.contrato).map(humano), fim: FIXOS_CONTRATO },
   ];
 
   return (
@@ -83,7 +94,7 @@ export function NiveisTela({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) 
         <section aria-label="Níveis" style={{ flex: "999 1 620px", minWidth: 0, display: "flex", flexDirection: "column", gap: 12 }}>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", justifyContent: "space-between" }}>
             <div style={{ display: "flex", flexDirection: "column", maxWidth: 640 }}>
-              <h2 style={{ margin: 0, fontSize: 15, lineHeight: "22px", fontWeight: 700 }}>Níveis, na ordem em que aprovam</h2>
+              <h2>Níveis, na ordem em que aprovam</h2>
               <span className="sub">Os níveis internos aprovam antes do Pedido. Cada gravação cria uma nova versão da rota, que vale para os itens que entrarem depois. Os itens já na fila seguem a versão com que entraram.</span>
             </div>
             {ed && (
@@ -106,7 +117,7 @@ export function NiveisTela({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) 
               <div className="campo" style={{ flex: "1 1 170px" }}>
                 <label htmlFor={`quem-${k}`}>Quem aprova</label>
                 <select id={`quem-${k}`} value={n.usuario ?? ""} disabled={!ed} onChange={(e) => troca(k, { usuario: e.target.value || null })}>
-                  <option value="">— escolher —</option>
+                  <option value="">Escolher</option>
                   {(dados?.usuarios ?? []).map((u) => <option key={u.usuario} value={u.usuario}>{u.nome}</option>)}
                 </select>
               </div>
@@ -133,14 +144,32 @@ export function NiveisTela({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) 
             </div>
           ))}
           <p className="sub" style={{ margin: 0 }}>Todo nível pode aprovar, reprovar ou devolver com observação. Só o 1º nível corrige a classificação e devolve ao agente. Remover um nível não apaga o histórico do que ele já decidiu.</p>
+
+          <section aria-label="Lições do agente" style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 16 }}>
+            <h2>Lições do agente</h2>
+            <span className="sub">Cada "Devolver ao agente" vira uma lição para as próximas OS do mesmo cliente. Desligar não apaga.</span>
+            {dados && !dados.licoes.length && <p className="caixa-info">Nenhuma lição ainda.</p>}
+            {(dados?.licoes ?? []).map((l) => (
+              <div key={l.id} style={{ display: "flex", alignItems: "center", gap: 12, paddingTop: 8, borderTop: "1px solid var(--linha)", opacity: l.ativa ? 1 : 0.6 }}>
+                <div style={{ display: "flex", flexDirection: "column", gap: 2, flex: 1, minWidth: 0 }}>
+                  <span style={{ fontWeight: 600 }}>{l.texto}</span>
+                  <span className="sub">{l.cliente} · OS {l.os}{l.item ? ` · ${l.item}` : ""} · {l.quem_nome}, {l.criada_em.slice(8, 10)}/{l.criada_em.slice(5, 7)}</span>
+                </div>
+                {ed ? (
+                  <button type="button" className="alterna alterna-contrato" style={{ minWidth: 120 }} aria-pressed={l.ativa}
+                    onClick={() => ligarLicao(l.id, !l.ativa)}>{l.ativa ? "● Ligada" : "Desligada"}</button>
+                ) : <span className="p12" style={{ fontWeight: 700, color: l.ativa ? "var(--ok)" : "var(--sub)" }}>{l.ativa ? "● Ligada" : "Desligada"}</span>}
+              </div>
+            ))}
+          </section>
         </section>
 
         <aside style={{ flex: "1 1 380px", minWidth: 0, display: "flex", flexDirection: "column", gap: 16 }}>
           <section aria-label="Rotas" className="cartao" style={{ padding: 18, gap: 14 }}>
-            <h2 style={{ margin: 0, fontSize: 15, lineHeight: "22px", fontWeight: 700 }}>Como fica o caminho de cada item</h2>
+            <h2>Como fica o caminho de cada item</h2>
             {rotas.map((r) => (
               <div key={r.nome} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                <span><span className={`chip ${r.classe}`}>{r.nome}</span></span>
+                <h3 className="rota-titulo" style={{ color: r.cor }}>Rota de {r.nome}</h3>
                 <ol style={{ margin: 0, padding: "0 0 0 20px", display: "flex", flexDirection: "column", gap: 4 }}>
                   {r.passos.map((t) => <li key={t} className="sub">{t}</li>)}
                   {r.humanos.map((t, i) => <li key={i} style={{ fontWeight: 700 }}>{t}</li>)}
@@ -152,7 +181,7 @@ export function NiveisTela({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) 
 
           <section aria-label="Decisões fora dos níveis" className="cartao" style={{ padding: 18, gap: 10 }}>
             <div style={{ display: "flex", flexDirection: "column" }}>
-              <h2 style={{ margin: 0, fontSize: 15, lineHeight: "22px", fontWeight: 700 }}>Decisões fora dos níveis</h2>
+              <h2>Decisões fora dos níveis</h2>
               <span className="sub">São independentes da aprovação interna. Uma não substitui a outra.</span>
             </div>
             {FORA.map((f) => (
@@ -165,7 +194,7 @@ export function NiveisTela({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) 
 
           <section aria-label="Critério de contrato por cliente" className="cartao" style={{ padding: 18, gap: 10 }}>
             <div style={{ display: "flex", flexDirection: "column" }}>
-              <h2 style={{ margin: 0, fontSize: 15, lineHeight: "22px", fontWeight: 700 }}>Critério de contrato por cliente</h2>
+              <h2>Critério de contrato por cliente</h2>
               <span className="sub">Ligado: o agente confere cada item contra o catálogo do contrato. Desligado: a fila mostra "Contrato não avaliado". Só liga quem tem catálogo carregado.</span>
             </div>
             {(dados?.contratos ?? []).map((c) => {

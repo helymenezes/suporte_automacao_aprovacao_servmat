@@ -56,8 +56,10 @@ export const api = {
       niveis: niveis.map(({ papel, usuario, compra, contrato, ativo }) => ({ papel, usuario, compra, contrato, ativo })),
       contratos,
     }),
+  ligarLicao: (id: number, ativa: boolean) => chamar<{ id: number; ativa: boolean }>(`/api/licoes/${id}`, "POST", { ativa }),
   pedidos: () => chamar<Pedidos>("/api/pedidos"),
-  solicitar: (os: string, tipo: string) => chamar<Envio>(`/api/pedidos/${encodeURIComponent(os)}/${encodeURIComponent(tipo)}/solicitar`, "POST", {}),
+  solicitar: (os: string, tipo: string, urgencia: number) =>
+    chamar<Envio>(`/api/pedidos/${encodeURIComponent(os)}/${encodeURIComponent(tipo)}/solicitar`, "POST", { urgencia }),
   cobrar: (os: string, tipo: string) => chamar<Envio>(`/api/pedidos/${encodeURIComponent(os)}/${encodeURIComponent(tipo)}/cobranca`, "POST", {}),
   registrar: (os: string, tipo: string, campos: Record<string, string>) =>
     chamar<{ ok: boolean }>(`/api/pedidos/${encodeURIComponent(os)}/${encodeURIComponent(tipo)}/registro`, "POST", { campos }),

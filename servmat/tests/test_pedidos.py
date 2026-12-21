@@ -1,5 +1,8 @@
 import json
+from datetime import datetime
 from pathlib import Path
+
+import pytest
 
 from conftest import INTEG, entrar
 
@@ -29,10 +32,11 @@ def test_do_pedido_a_cobranca_simulada(cliente, conn):
     h = entrar(cliente, "hely")
     l = linha(cliente, "82150519", "compra")
     assert (l["grupo"], l["pode_solicitar"]) == ("solicitar", True)
-    e = cliente.post("/api/pedidos/82150519/compra/solicitar", headers=h).json()
-    assert e["estado"] == "SIMULADO" and "Solicitação de orçamento" in e["texto"]
+    e = cliente.post("/api/pedidos/82150519/compra/solicitar", headers=h, json={"urgencia": 2}).json()
+    assert e["estado"] == "SIMULADO" and "Gentileza realizar orçamento:" in e["texto"]
+    assert "Urgência: 🔴🔴" in e["texto"] and e["urgencia"] == 2
     # repetir não duplica
-    assert cliente.post("/api/pedidos/82150519/compra/solicitar", headers=h).status_code == 422
+    assert cliente.post("/api/pedidos/82150519/compra/solicitar", headers=h, json={"urgencia": 2}).status_code == 422
     assert conn.execute("SELECT COUNT(*) FROM envios").fetchone()[0] == 1
     assert linha(cliente, "82150519", "compra")["grupo"] == "vinc"
     # cobrança antes da hora: recusada
@@ -60,7 +64,36 @@ def test_do_pedido_a_cobranca_simulada(cliente, conn):
 def test_so_admin_pede_ao_orcamentista(cliente):
     aprovar_os(cliente, "82150519")
     h = entrar(cliente, "renato")
-    assert cliente.post("/api/pedidos/82150519/compra/solicitar", headers=h).status_code == 403
+    assert cliente.post("/api/pedidos/82150519/compra/solicitar", headers=h, json={"urgencia": 2}).status_code == 403
+
+
+def test_urgencia_e_obrigatoria_e_de_1_a_4(cliente, conn):
+    aprovar_os(cliente, "82150519")
+    h = entrar(cliente, "hely")
+    url = "/api/pedidos/82150519/compra/solicitar"
+    for corpo in ({}, {"urgencia": 0}, {"urgencia": 5}, {"urgencia": "muita"}):
+        assert cliente.post(url, headers=h, json=corpo).status_code == 422, corpo
+    assert conn.execute("SELECT COUNT(*) FROM envios").fetchone()[0] == 0
+
+
+def test_texto_no_modelo_do_pcm(conn):
+    conn.execute("UPDATE os SET tecnico = 'Tecnico A', task_url = 'https://app.auvo.com.br/informacoes/tarefa/x?chave=k' "
+                 "WHERE os = '82150519'")
+    o = conn.execute("SELECT * FROM os WHERE os = '82150519'").fetchone()
+    its = [{"qtd": "não informada", "item": "Condensador", "situacao": "Necessário"}]
+    cfg = envio.ConfigEnvio(False, "", "", "default", "", "Manuela - Orçamentos Suporte", canal="telegram")
+    t = envio.texto_solicitacao(o, its, "compra", cfg, 4, datetime(2026, 12, 20, 16, 50)).split("\n")
+    assert t[:5] == ["Manuela - Orçamentos Suporte", "boa tarde!", "Gentileza realizar orçamento:",
+                     f"Cliente: {o['cliente']}", "OS: 82150519"]
+    assert t[5] == "Serviço: quantidade a confirmar · Condensador"
+    assert t[7:] == ["Técnico: Tecnico A", "Urgência: 🔴🔴🔴🔴", "https://app.auvo.com.br/informacoes/tarefa/x?chave=k"]
+    dois = its + [{"qtd": "1 un", "item": "Disjuntor", "situacao": "Aplicado"}]
+    t = envio.texto_solicitacao(o, dois, "contrato", cfg, None, datetime(2026, 12, 20, 8, 0))
+    assert "bom dia!" in t and "Gentileza criar o Pedido do contrato" in t and "Urgência" not in t
+    assert "Serviço:\n• quantidade a confirmar · Condensador\n• 1 un · Disjuntor (já aplicado: regularização)" in t
+    whats = envio.ConfigEnvio(False, "", "", "default", "", "Manuela", mencao="+55 62 99999-0000")
+    assert envio.texto_solicitacao(o, its, "compra", whats, 1, datetime(2026, 12, 20, 20, 0)).startswith(
+        "@5562999990000\nboa noite!")
 
 
 def test_aplicado_aguardando_mostra_vinculo_a_conferir(cliente):
@@ -109,6 +142,39 @@ def test_incerto_nunca_reenvia_sozinho(conn):
     assert envio.resolver_incerto(conn, e["id"], "nao_entregue", "hely")["estado"] == "FALHOU"
     w.modo = "ok"
     assert envio.solicitar(conn, cfg_real(), "82150519", "compra", "solicitacao", "hely", "texto", waha)["estado"] == "ENVIADO"
+
+
+def test_mencao_no_grupo_do_whatsapp(conn):
+    corpos = []
+    def w(metodo, url, cab, corpo):
+        corpos.append(json.loads(corpo) if corpo else None)
+        return 201, json.dumps({"id": "abc"}).encode()
+    waha = envio.Waha("http://127.0.0.1:3001", "chave", transporte=w, mencao="+55 62 99999-0000")
+    assert waha.enviar_texto(waha.chat_id("120363000000000000@g.us"), "@5562999990000\noi") == "abc"
+    assert corpos[-1]["chatId"] == "120363000000000000@g.us" and corpos[-1]["mentions"] == ["5562999990000@c.us"]
+
+
+def test_telegram_envia_e_falha_sem_vazar_token(conn):
+    chamadas = []
+    def t(metodo, url, cab, corpo):
+        chamadas.append((url, json.loads(corpo)))
+        return (200, json.dumps({"ok": True, "result": {"message_id": 77}}).encode()) if len(chamadas) == 1 else (401, b"{}")
+    cfg = envio.ConfigEnvio(True, "", "", "default", "123456", "Manuela", canal="telegram", telegram_token="TOKEN-SECRETO")
+    tg = envio.Telegram("TOKEN-SECRETO", transporte=t)
+    e = envio.solicitar(conn, cfg, "82150519", "compra", "solicitacao", "hely", "texto", tg)
+    assert (e["estado"], e["recibo"]) == ("ENVIADO", "77")
+    assert chamadas[0][0] == "https://api.telegram.org/botTOKEN-SECRETO/sendMessage" and chamadas[0][1]["chat_id"] == "123456"
+    e = envio.solicitar(conn, cfg, "82150519", "compra", "cobranca", "hely", "t", tg)
+    assert e["estado"] == "FALHOU" and "TOKEN" not in e["motivo"]
+
+
+def test_config_do_canal():
+    from servmat import config
+    base = {"SERVMAT_SEGREDO": "x" * 40, "SERVMAT_ENVIO_REAL": "1"}
+    with pytest.raises(SystemExit, match="telegram exige"):
+        config.carregar({**base, "SERVMAT_ENVIO_CANAL": "telegram"})
+    with pytest.raises(SystemExit, match="whatsapp' ou 'telegram"):
+        config.carregar({**base, "SERVMAT_ENVIO_CANAL": "sms"})
 
 
 def test_falha_pode_tentar_de_novo(conn):

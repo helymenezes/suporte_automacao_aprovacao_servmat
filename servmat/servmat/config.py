@@ -46,11 +46,19 @@ def carregar(env: dict | None = None) -> Config:
     if len(segredo) < 32:
         raise SystemExit("SERVMAT_SEGREDO precisa ter 32+ caracteres (gere com: python -c 'import secrets;print(secrets.token_urlsafe(48))')")
     real = e.get("SERVMAT_ENVIO_REAL", "0") == "1"
+    canal = e.get("SERVMAT_ENVIO_CANAL", "whatsapp")
+    if canal not in ("whatsapp", "telegram"):
+        raise SystemExit("SERVMAT_ENVIO_CANAL deve ser 'whatsapp' ou 'telegram'")
+    telegram = canal == "telegram"
     envio = ConfigEnvio(real=real, waha_url=e.get("SERVMAT_WAHA_URL", ""), waha_chave=e.get("SERVMAT_WAHA_API_KEY", ""),
                         waha_sessao=e.get("SERVMAT_WAHA_SESSAO", "default"),
-                        destino=e.get("SERVMAT_ORCAMENTISTA_WHATSAPP", ""),
-                        nome_destino=e.get("SERVMAT_ORCAMENTISTA_NOME", "Orçamentista"))
-    if real and not (envio.waha_url and envio.waha_chave and envio.destino):
+                        destino=e.get("SERVMAT_TELEGRAM_CHAT" if telegram else "SERVMAT_ORCAMENTISTA_WHATSAPP", ""),
+                        nome_destino=e.get("SERVMAT_ORCAMENTISTA_NOME", "Orçamentista"),
+                        canal=canal, telegram_token=e.get("SERVMAT_TELEGRAM_TOKEN", ""),
+                        mencao=e.get("SERVMAT_ORCAMENTISTA_MENCAO", ""))
+    if real and telegram and not (envio.telegram_token and envio.destino):
+        raise SystemExit("SERVMAT_ENVIO_CANAL=telegram exige SERVMAT_TELEGRAM_TOKEN e SERVMAT_TELEGRAM_CHAT")
+    if real and not telegram and not (envio.waha_url and envio.waha_chave and envio.destino):
         raise SystemExit("SERVMAT_ENVIO_REAL=1 exige SERVMAT_WAHA_URL, SERVMAT_WAHA_API_KEY e SERVMAT_ORCAMENTISTA_WHATSAPP")
     return Config(
         banco=Path(e.get("SERVMAT_BANCO", RAIZ / "dados" / "servmat.sqlite")),

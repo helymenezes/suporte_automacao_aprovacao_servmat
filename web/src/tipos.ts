@@ -152,5 +152,17 @@ export interface Niveis {
   niveis: Nivel[];
   usuarios: { usuario: string; nome: string }[];
   contratos: { cliente: string; ligado: boolean; tem_catalogo: boolean }[];
+  licoes: Licao[];
   pode_editar: boolean;
+}
+
+export interface Licao {
+  id: number;
+  cliente: string;
+  texto: string;
+  os: string;
+  item: string;
+  quem_nome: string;
+  ativa: boolean;
+  criada_em: string;
 }

@@ -89,18 +89,18 @@ def test_nova_solicitacao_inclui_apenas_novos_itens_e_preserva_idempotencia(clie
     aprovar_os(cliente, os_num)
     h = entrar(cliente, "hely")
     url = f"/api/pedidos/{os_num}/compra/solicitar"
-    p1 = cliente.post(url, headers=h).json()
+    p1 = cliente.post(url, headers=h, json={"urgencia": 2}).json()
     assert p1["estado"] == "SIMULADO"
-    assert cliente.post(url, headers=h).status_code == 422
+    assert cliente.post(url, headers=h, json={"urgencia": 2}).status_code == 422
     cur = conn.execute("INSERT INTO itens (os,item,natureza,situacao,qtd,cls,conf,fase,rota_versao,sugerido_por,criado_em) "
                        "VALUES (?, 'Motor adicional', 'Peça', 'Necessário', '2 un', 'Pedido de compra', 'Alta', "
                        "'whats', 1, 'teste', ?)", (os_num, banco.agora()))
     assert linha(cliente, os_num, "compra")["pode_solicitar"]
-    p2 = cliente.post(url, headers=h).json()
+    p2 = cliente.post(url, headers=h, json={"urgencia": 2}).json()
     assert p2["id"] != p1["id"]
     assert p2["itens_ids"] == f"[{cur.lastrowid}]"
     assert "Motor adicional" in p2["texto"] and "Condensador" not in p2["texto"]
-    assert cliente.post(url, headers=h).status_code == 422
+    assert cliente.post(url, headers=h, json={"urgencia": 2}).status_code == 422
     assert conn.execute("SELECT count(*) FROM envios").fetchone()[0] == 2
 
 
@@ -116,7 +116,7 @@ def test_pendente_antigo_aparece_incerto_e_nunca_reenvia(cliente, conn):
     e = linha(cliente, os_num, "compra")
     assert [x["id"] for x in e["confere_envios"]] == [cur.lastrowid]
     assert not e["pode_solicitar"]
-    assert cliente.post(url, headers=h).status_code == 422
+    assert cliente.post(url, headers=h, json={"urgencia": 2}).status_code == 422
     assert conn.execute("SELECT count(*) FROM envios").fetchone()[0] == 1
     r = cliente.post(f"/api/envios/{cur.lastrowid}/conferir", headers=h, json={"decisao": "entregue"})
     assert r.json()["estado"] == "ENVIADO"
@@ -129,13 +129,13 @@ def test_reuso_de_id_nao_perde_uma_nova_geracao(cliente, conn):
     aprovar_os(cliente, os_num)
     h = entrar(cliente, "hely")
     url = f"/api/pedidos/{os_num}/compra/solicitar"
-    anterior = cliente.post(url, headers=h).json()
+    anterior = cliente.post(url, headers=h, json={"urgencia": 2}).json()
     it = conn.execute("SELECT id FROM itens WHERE os = ?", (os_num,)).fetchone()[0]
     conn.execute("DELETE FROM itens WHERE id = ?", (it,))
     conn.execute("INSERT INTO itens (id,os,item,natureza,situacao,qtd,cls,conf,fase,rota_versao,sugerido_por,criado_em) "
                  "VALUES (?, ?, 'Outro motor', 'Peça', 'Necessário', '2 un', 'Pedido de compra', 'Alta', "
                  "'whats', 1, 'teste', ?)", (it, os_num, banco.agora()))
-    depois = cliente.post(url, headers=h).json()
+    depois = cliente.post(url, headers=h, json={"urgencia": 2}).json()
     assert depois["estado"] == "SIMULADO" and depois["id"] != anterior["id"]
     assert depois["itens_ids"] == anterior["itens_ids"]
     assert depois["itens_geracoes"] != anterior["itens_geracoes"]

@@ -282,16 +282,6 @@ def etapas_servico(itens: list[dict], prog_txt: str, pedido: dict | None = None)
     return {"etapas": lista, "agora": agora}
 
 
-def etapas_aguardando_agente(prog_txt: str) -> dict:
-    """OS coletada que o agente ainda não leu (sem itens)."""
-    lista = [_e("Programação inicial", "feito", prog_txt),
-             _e("Classificação PCM", "atual", "Aguardando o agente identificar os itens do relatório.",
-                "Identificar materiais, peças e serviços", "Agente OpenClaw")]
-    for nome in ("Pedido", "Aprovação do cliente", "Programação da execução", "Finalização", "Cobrança"):
-        lista.append(_e(nome, "pendente", "Depende da identificação."))
-    return {"etapas": lista, "agora": dict(lista[1], pos=2, total=len(lista))}
-
-
 def conflito_tecnico(tecnico: str, nome_avaliador: str) -> bool:
     """O técnico autor da OS é o próprio aprovador do nível (ex.: OS 82447493, Renato Bonfim)."""
     t = " ".join((tecnico or "").casefold().split())

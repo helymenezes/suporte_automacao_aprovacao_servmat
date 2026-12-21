@@ -141,6 +141,7 @@ CREATE TABLE IF NOT EXISTS envios (
   recibo         TEXT NOT NULL DEFAULT '',
   motivo         TEXT NOT NULL DEFAULT '',
   tentativas     INTEGER NOT NULL DEFAULT 0,
+  urgencia       INTEGER NOT NULL DEFAULT 0 CHECK (urgencia BETWEEN 0 AND 4),
   quem           TEXT NOT NULL,
   criado_em      TEXT NOT NULL,
   atualizado_em  TEXT NOT NULL
@@ -165,6 +166,20 @@ CREATE TABLE IF NOT EXISTS integracoes (
   ultima_em  TEXT NOT NULL,
   resumo     TEXT NOT NULL DEFAULT ''
 );
+
+-- Lições do agente: cada "Devolver ao agente" do 1º nível vira uma lição do cliente da OS.
+-- O agente recebe as ativas junto com os pendentes; o administrador desliga (sem apagar) as que não valem mais.
+CREATE TABLE IF NOT EXISTS licoes (
+  id         INTEGER PRIMARY KEY,
+  cliente    TEXT NOT NULL,
+  texto      TEXT NOT NULL CHECK (length(texto) BETWEEN 1 AND 2000),
+  os         TEXT NOT NULL,
+  item       TEXT NOT NULL DEFAULT '',
+  quem       TEXT NOT NULL,
+  ativa      INTEGER NOT NULL DEFAULT 1 CHECK (ativa IN (0, 1)),
+  criada_em  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS licoes_cliente ON licoes(cliente, ativa);
 
 CREATE TABLE IF NOT EXISTS identificacoes (
   id           INTEGER PRIMARY KEY,
@@ -207,6 +222,8 @@ def criar(conn: sqlite3.Connection) -> None:
         for coluna in ("itens_ids", "itens_geracoes"):
             if coluna not in envios_colunas:
                 conn.execute(f"ALTER TABLE envios ADD COLUMN {coluna} TEXT NOT NULL DEFAULT '[]'")
+        if "urgencia" not in envios_colunas:
+            conn.execute("ALTER TABLE envios ADD COLUMN urgencia INTEGER NOT NULL DEFAULT 0 CHECK (urgencia BETWEEN 0 AND 4)")
         if "geracao_envio" not in {r[1] for r in conn.execute("PRAGMA table_info(itens)")}:
             conn.execute("ALTER TABLE itens ADD COLUMN geracao_envio TEXT NOT NULL DEFAULT ''")
         # SQLite pode reutilizar o id de uma linha removida. Cada nascimento de

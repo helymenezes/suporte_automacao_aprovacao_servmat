@@ -25,7 +25,8 @@ export function Fila({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) {
   const [f, setF] = useState<Filtros>(SEM_FILTRO);
   const [abertos, setAbertos] = useState<Set<string>>(new Set());
   const [selId, setSelId] = useState<number | null>(null);
-  const [mostrarDetalhe, setMostrarDetalhe] = useState(false);
+  // Decidir primeiro: o detalhe já abre com o primeiro item da fila.
+  const [mostrarDetalhe, setMostrarDetalhe] = useState(true);
   const [obs, setObs] = useState("");
   const [erroAcao, setErroAcao] = useState("");
   const [ocupado, setOcupado] = useState(false);
@@ -47,10 +48,6 @@ export function Fila({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) {
   }, [carregar]);
 
   const servicos = painel?.servicos ?? [];
-  const todosItens = useMemo(() => servicos.flatMap((s) => s.itens), [servicos]);
-  const sel: Item | undefined = todosItens.find((i) => i.id === selId) ?? servicos.find((s) => s.itens.length)?.itens[0];
-  const svSel: Servico | undefined = servicos.find((s) => s.os === sel?.os);
-
   const filtrados = useMemo(() => {
     const q = f.busca.trim().toLowerCase();
     const passaItem = (i: Item) => (!f.fase || i.fase_chave === f.fase) && (!f.cls || i.cls === f.cls) && (!f.nat || i.natureza === f.nat);
@@ -61,9 +58,17 @@ export function Fila({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) {
       (!q || [s.os, s.equipamento, s.area, ...s.itens.map((i) => i.item)].join(" ").toLowerCase().includes(q)));
   }, [servicos, f]);
 
+  // O detalhe só mostra item da lista filtrada (correção feita na VPS em 13/12): filtro que esconde a OS
+  // não pode deixar decidir um item fora da vista. Sem escolha, abre no primeiro item da vez de quem está vendo.
+  const visiveis = useMemo(() => filtrados.flatMap((s) => s.itens), [filtrados]);
+  const sel: Item | undefined = visiveis.find((i) => i.id === selId) ?? visiveis.find((i) => i.minha_vez) ?? visiveis[0];
+  const svSel: Servico | undefined = filtrados.find((s) => s.os === sel?.os);
+  // Trocar de item (por clique, filtro ou nova versão) não leva a observação nem o erro do item anterior.
+  useEffect(() => { setObs(""); setErroAcao(""); }, [sel?.id, sel?.versao]);
+
   const todosAbertos = filtrados.length > 0 && filtrados.every((s) => abertos.has(s.os));
   const totalItens = filtrados.reduce((t, s) => t + s.itens.length, 0);
-  const resumo = `${filtrados.length} de ${servicos.length} serviços · ${totalItens} itens`;
+  const filtrando = Object.values(f).some(Boolean);
 
   const alternar = (os: string) => {
     const n = new Set(abertos);
@@ -73,12 +78,12 @@ export function Fila({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) {
   };
   const apresentar = (s: Servico) => {
     if (s.itens.length && sel?.os !== s.os) setSelId(s.itens[0].id);
-    setAbertos(new Set(abertos).add(s.os));
     setMostrarDetalhe(true);
     setErroAcao("");
   };
   const escolherItem = (i: Item) => {
     setSelId(i.id);
+    setMostrarDetalhe(true);
     setObs("");
     setErroAcao("");
   };
@@ -103,105 +108,89 @@ export function Fila({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) {
 
   return (
     <div style={{ minHeight: "100vh" }}>
-      <Cabecalho eu={eu} aoSair={aoSair} pilulas={<>
-        {painel && <span className="pilula">Atualizado: {new Date(painel.gerado_em).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}</span>}
-        {painel && <span className="pilula">Rota versão {painel.rota_versao}</span>}
-        {painel && painel.aguardando_agente > 0 && <span className="pilula aviso">{painel.aguardando_agente} OS aguardando o agente</span>}
+      <Cabecalho eu={eu} aoSair={aoSair} pilulas={painel && <>
+        <span className="pilula">Atualizado às {new Date(painel.gerado_em).toLocaleTimeString("pt-BR", { timeStyle: "short" })}</span>
+        {painel.aguardando_agente > 0 && <span className="pilula aviso">{painel.aguardando_agente} OS com o agente</span>}
       </>} />
 
       <main className="fila">
         {erroCarga && <p className="erro-caixa" role="alert">{erroCarga}</p>}
 
-        <section aria-label="Fases do processo" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "baseline", justifyContent: "space-between" }}>
-            <h2 style={{ margin: 0, fontSize: 15, lineHeight: "22px", fontWeight: 700 }}>Onde cada item está</h2>
-            <span className="sub">Clique numa fase para filtrar os serviços. Clique de novo para ver todos.</span>
-          </div>
-          <div className="fases">
-            {(painel?.fases ?? []).map((fa) => (
-              <button key={fa.chave} type="button" className="fase" aria-pressed={f.fase === fa.chave}
-                onClick={() => setF({ ...f, fase: f.fase === fa.chave ? "" : fa.chave })}>
-                <span className="rotulo">{fa.nome}</span>
-                <span className="qtd nunito num">{fa.qtd}</span>
-                <span className="p12 sub">{fa.chave === "relatorio" && painel!.aguardando_agente ? `${fa.quem} · ${painel!.aguardando_agente} OS na fila` : fa.quem}</span>
-              </button>
-            ))}
-          </div>
+        <section aria-label="Filtrar por fase" className="fases">
+          {(painel?.fases ?? []).map((fa) => (
+            <button key={fa.chave} type="button" className="fase" aria-pressed={f.fase === fa.chave}
+              onClick={() => setF({ ...f, fase: f.fase === fa.chave ? "" : fa.chave })}>
+              <span>{fa.nome}</span>
+              <span className={`qtd num${fa.qtd ? "" : " zero"}`}>{fa.qtd}</span>
+            </button>
+          ))}
         </section>
 
-        <section aria-label="Filtros" className="filtros">
+        <section aria-label="Filtros" className="barra-filtros">
+          <div className="campo largo">
+            <label htmlFor="f-busca" className="sr">Buscar por OS, equipamento, área ou item</label>
+            <input id="f-busca" type="search" value={f.busca} placeholder="Buscar OS, equipamento, área ou item"
+              onChange={(e) => setF({ ...f, busca: e.target.value })} />
+          </div>
           <div className="campo">
-            <label htmlFor="f-cliente">Cliente</label>
+            <label htmlFor="f-cliente" className="sr">Cliente</label>
             <select id="f-cliente" value={f.cliente} onChange={(e) => setF({ ...f, cliente: e.target.value })}>
-              <option value="">Todos</option>
+              <option value="">Todos os clientes</option>
               {clientes.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
           </div>
-          <div className="campo" style={{ flexBasis: 190 }}>
-            <label htmlFor="f-tipo">Tipo de OS</label>
+          <div className="campo">
+            <label htmlFor="f-tipo" className="sr">Tipo de OS</label>
             <select id="f-tipo" value={f.tipo} onChange={(e) => setF({ ...f, tipo: e.target.value })}>
-              <option value="">Todos</option>
+              <option value="">Todos os tipos de OS</option>
               {tipos.map((t) => <option key={t} value={t}>{t}</option>)}
             </select>
           </div>
-          <div className="campo" style={{ flexBasis: 170 }}>
-            <label htmlFor="f-cls">Classificação</label>
+          <div className="campo">
+            <label htmlFor="f-cls" className="sr">Classificação</label>
             <select id="f-cls" value={f.cls} onChange={(e) => setF({ ...f, cls: e.target.value })}>
-              <option value="">Todas</option>
+              <option value="">Todas as classificações</option>
               <option>Contrato HGG</option>
               <option>Pedido de compra</option>
               <option>A definir</option>
             </select>
           </div>
           <div className="campo">
-            <label htmlFor="f-nat">Natureza</label>
+            <label htmlFor="f-nat" className="sr">Natureza</label>
             <select id="f-nat" value={f.nat} onChange={(e) => setF({ ...f, nat: e.target.value })}>
-              <option value="">Todas</option>
+              <option value="">Peça, material e serviço</option>
               <option>Peça</option>
               <option>Material</option>
               <option>Serviço</option>
             </select>
           </div>
-          <div className="campo largo">
-            <label htmlFor="f-busca">Buscar por OS, equipamento, área ou item</label>
-            <input id="f-busca" type="search" value={f.busca} placeholder="Ex.: fancoil, 5° andar, compressor, 71741916"
-              onChange={(e) => setF({ ...f, busca: e.target.value })} />
-          </div>
-          <button type="button" className="btn fino" onClick={() => setF(SEM_FILTRO)}>Limpar filtros</button>
+          {filtrando && <button type="button" className="btn sem-borda peq" onClick={() => setF(SEM_FILTRO)}>Limpar filtros</button>}
         </section>
 
         <div className="grade">
-          <section aria-label="Serviços das OS" className="lista">
+          <section aria-labelledby="titulo-lista" className="lista">
             <div className="lista-topo">
-              <h2>Serviços das OS</h2>
-              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                <span className="tip">
-                  <button type="button" className="btn fino peq" aria-pressed={todosAbertos} aria-describedby="resumo-lista"
-                    onClick={() => setAbertos(todosAbertos ? new Set() : new Set(filtrados.map((s) => s.os)))}>
-                    {todosAbertos ? "▴ Recolher todos" : "▾ Abrir todos"}
-                  </button>
-                  <span id="resumo-lista" role="tooltip" className="bal">{resumo}</span>
-                </span>
-                <button type="button" className={`btn peq${mostrarDetalhe ? " ativo" : ""}`} aria-pressed={mostrarDetalhe}
-                  aria-controls="painel-detalhe" onClick={() => setMostrarDetalhe(!mostrarDetalhe)}>
-                  {mostrarDetalhe ? "Ocultar detalhe" : "Apresentar detalhe"}
-                </button>
-              </div>
+              <h2 id="titulo-lista" className="sub" style={{ fontSize: "var(--t-body)", fontWeight: 500 }}>
+                {filtrados.length} serviços · {totalItens} itens
+              </h2>
+              <button type="button" className="btn sem-borda peq" aria-pressed={todosAbertos}
+                onClick={() => setAbertos(todosAbertos ? new Set() : new Set(filtrados.map((s) => s.os)))}>
+                {todosAbertos ? "Recolher etapas" : "Ver etapas de todos"}
+              </button>
             </div>
             <div className="rolagem">
               <div className="tabela">
                 <div className="cab-sv">
-                  <span style={{ paddingLeft: 30 }}>OS</span><span>Cliente</span><span>Equipamento / Área</span>
-                  <span>Tipo de OS</span><span>Itens</span><span>Classificação</span><span>Fase</span>
+                  <span style={{ paddingLeft: 30 }}>OS</span><span>Equipamento</span><span>Item sugerido</span>
+                  <span>Classificação</span><span>Fase</span>
                 </div>
                 {filtrados.map((s) => (
-                  <LinhaServico key={s.os} s={s} aberto={abertos.has(s.os)} selecionado={sel?.os === s.os} selId={sel?.id}
-                    aoAlternar={() => alternar(s.os)} aoApresentar={() => apresentar(s)}
-                    aoEscolher={(i) => escolherItem(i)}
-                    aoSelecionar={() => s.itens.length && sel?.os !== s.os && setSelId(s.itens[0].id)} />
+                  <LinhaServico key={s.os} s={s} aberto={abertos.has(s.os)} selecionado={mostrarDetalhe && sel?.os === s.os}
+                    selId={sel?.id} aoAlternar={() => alternar(s.os)} aoApresentar={() => apresentar(s)}
+                    aoEscolher={escolherItem} />
                 ))}
                 {painel && filtrados.length === 0 && (
-                  <p className="vazio">Nenhum serviço com esses filtros. Limpe os filtros para ver a fila inteira.</p>
+                  <p className="vazio">Nenhum serviço com esses filtros.</p>
                 )}
               </div>
             </div>
@@ -222,11 +211,11 @@ export function Fila({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) {
 
 function LinhaServico(p: {
   s: Servico; aberto: boolean; selecionado: boolean; selId?: number;
-  aoAlternar: () => void; aoApresentar: () => void; aoEscolher: (i: Item) => void; aoSelecionar: () => void;
+  aoAlternar: () => void; aoApresentar: () => void; aoEscolher: (i: Item) => void;
 }) {
   const { s, aberto } = p;
   const bloco = `acomp-${s.os}`;
-  const rotulo = `${aberto ? "Ocultar" : "Mostrar"} o acompanhamento da OS ${s.os}`;
+  const rotulo = `${aberto ? "Ocultar" : "Mostrar"} as etapas da OS ${s.os}`;
   const n = s.itens.length;
   return (
     <div className={`servico${p.selecionado ? " sel" : ""}`}>
@@ -234,56 +223,45 @@ function LinhaServico(p: {
         <span style={{ display: "flex", alignItems: "center", gap: 2 }}>
           <button type="button" className="seta" onClick={p.aoAlternar} aria-expanded={aberto} aria-controls={bloco}
             aria-label={rotulo} title={rotulo}>{aberto ? "▾" : "▸"}</button>
-          <button type="button" className="os-btn num" onClick={p.aoApresentar} aria-controls="painel-detalhe"
-            title={`Apresentar o detalhe da OS ${s.os}`}>{s.os}</button>
+          <span style={{ display: "flex", flexDirection: "column" }}>
+            <button type="button" className="os-btn num" onClick={p.aoApresentar} aria-controls="painel-detalhe">{s.os}</button>
+            <span className="p12 sub" style={{ paddingLeft: 4 }}>{s.cliente}</span>
+          </span>
         </span>
-        <span style={{ fontWeight: 600 }}>{s.cliente}</span>
-        <button type="button" className="celula-btn" onClick={p.aoSelecionar} aria-pressed={p.selecionado}>
+        <button type="button" className="celula-btn" onClick={p.aoApresentar} aria-controls="painel-detalhe">
           <span style={{ fontWeight: s.equipamento ? 600 : 500, color: s.equipamento ? "var(--tinta)" : "var(--sub)" }}>
             {s.equipamento || "Equipamento não informado"}
           </span>
           <span className="p12 sub">{s.area}</span>
         </button>
-        <span>{s.tipo}</span>
-        <span style={{ display: "flex", flexDirection: "column" }}>
-          <span style={{ fontWeight: 600 }}>{n === 1 ? "1 item" : `${n} itens`}</span>
-          <span className="p12 sub">{s.mix}</span>
-        </span>
-        <span style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 2 }}>
-          <span className={`chip ${classeCls(s.cls)}`}>{s.cls}</span>
-          {s.cls_sub && <span className="sub" style={{ fontSize: 11, lineHeight: "14px" }}>{s.cls_sub}</span>}
-        </span>
+        <button type="button" className="celula-btn" onClick={p.aoApresentar} aria-controls="painel-detalhe">
+          {n ? (
+            <span style={{ fontWeight: 600 }}>
+              {s.itens[0].item}{n > 1 && <span className="sub" style={{ fontWeight: 500 }}> e mais {n - 1}</span>}
+            </span>
+          ) : <span className="sub">{s.mix || "Aguardando o agente"}</span>}
+        </button>
+        <span><span className={`chip ${classeCls(s.cls)}`}>{s.cls}</span></span>
         <span><span className="chip fase-chip">{s.fase_nome}</span></span>
       </div>
 
       {aberto && (
         <div className="acomp-fora">
-          <section id={bloco} aria-label={`Acompanhamento da OS ${s.os}`} className="acomp">
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", justifyContent: "space-between" }}>
-              <h3>Acompanhamento da OS {s.os} · {s.equipamento || s.area}</h3>
-              <button type="button" className="btn sem-borda" onClick={p.aoAlternar} aria-controls={bloco}>Ocultar ▴</button>
-            </div>
+          <section id={bloco} aria-label={`Etapas da OS ${s.os}`} className="acomp">
             <Etapas etapas={s.etapas} />
-            <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-              <EtapaAtual agora={s.agora} />
-              <span className="p12 sub">Programação: {s.prog_txt} {s.prog_meta}</span>
-            </div>
-            {n > 0 && (
+            <EtapaAtual agora={s.agora} />
+            {n > 1 && (
               <div style={{ display: "flex", flexDirection: "column" }}>
                 <div className="itens-cab">
-                  <span>Materiais, peças e serviços ({n})</span><span>Qtd.</span><span>Classificação</span>
-                  <span>Confiança</span><span>Fase</span>
+                  <span>Itens ({n})</span><span>Qtd.</span><span>Classificação</span><span>Confiança</span><span>Fase</span>
                 </div>
                 {s.itens.map((i) => (
                   <div key={i.id} className={`item-linha${i.id === p.selId ? " sel" : ""}`}>
                     <button type="button" className="celula-btn" onClick={() => p.aoEscolher(i)} aria-pressed={i.id === p.selId}>
                       <span style={{ fontWeight: 600 }}>{i.item}</span>
-                      <span className="p12 sub">{i.natureza} · {i.situacao}</span>
                     </button>
-                    <span className="num" style={{ display: "flex", flexDirection: "column" }}>
-                      <span>{i.qtd}</span>{i.presumida && <span className="presumida">presumida</span>}
-                    </span>
-                    <span><span className={`chip ${classeCls(i.cls)}`} style={{ padding: "2px 8px" }}>{i.cls}</span></span>
+                    <span className="num">{i.qtd}</span>
+                    <span><span className={`chip ${classeCls(i.cls)}`}>{i.cls}</span></span>
                     <span className={`conf-${i.conf}`} style={{ fontWeight: 700 }}>{CONF_SIMB[i.conf]} {i.conf}</span>
                     <span className="sub" style={{ fontWeight: 600 }}>{i.fase_nome}</span>
                   </div>
@@ -309,76 +287,101 @@ function Detalhe(p: {
   const ehN1 = x.pode_reclassificar;
   const bloqueado = ehN1 && x.cls === "A definir";
   const conflito = podeAgir && s.conflito;
-  const contratoTxt = !s.contrato_avaliado
-    ? "Contrato não avaliado para este cliente. O agente só identifica o item e a necessidade de Pedido."
-    : x.contrato_item || "Catálogo do contrato HGG não conferido para este item.";
+  const contratoTxt = !s.contrato_avaliado ? "Contrato não avaliado para este cliente." : x.contrato_item;
   const status: Record<string, string> = {
     relatorio: "O relatório precisa ser corrigido no Auvo, ou o agente refaz a identificação na próxima rodada.",
-    nivel: `Aguardando ${x.nivel_quem || "o aprovador"} no ${x.fase_nome}${x.nivel_papel ? ` (${x.nivel_papel})` : ""}.`,
+    nivel: `Aguardando ${x.nivel_quem || "o aprovador"} no ${x.fase_nome}.`,
     whats: "Solicitação de orçamento pronta para o orçamentista.",
-    pedido: "Item no Pedido. Aguardando o Pedido ser criado e vinculado à OS.",
-    fim: "Item concluído. A trilha completa fica guardada para auditoria.",
-    reprovado: "Item reprovado. A justificativa fica registrada na trilha.",
+    pedido: "Aguardando o Pedido ser criado e vinculado à OS.",
+    fim: "Item concluído.",
+    reprovado: "Item reprovado.",
   };
+  const aguardando = x.trilha.find((t) => t.estado === "Aguardando");
   return (
     <aside id="painel-detalhe" aria-label="Detalhe do item" className="detalhe">
-      <div style={{ display: "flex", justifyContent: "flex-end", margin: "-10px -8px -14px 0" }}>
-        <button type="button" className="btn sem-borda peq" style={{ color: "var(--sub)" }} onClick={p.aoOcultar}>Ocultar ✕</button>
-      </div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", justifyContent: "space-between" }}>
-          <span className="os-titulo nunito num">OS {s.os}</span>
-          <span className="chip fase-chip">{x.fase_nome}</span>
+      <div className="det-topo">
+        <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "4px 16px", alignItems: "baseline" }}>
+            <span className="os-titulo nunito num">OS {s.os}</span>
+            {s.tem_link
+              ? <a className="link-auvo" href={api.linkAuvo(s.os)} target="_blank" rel="noopener noreferrer">Abrir OS no Auvo ↗</a>
+              : <span className="p12 sub">Sem link do Auvo</span>}
+          </div>
+          <span className="sub">{s.cliente} · {s.equipamento || "Equipamento não informado"} · {s.area}</span>
         </div>
-        <span className="sub">{s.cliente} · {s.equipamento || "Equipamento não informado"} · {s.area} · {s.tipo}</span>
-        {s.origem && <span className="sub">Pedido de origem no WhatsApp: <strong style={{ color: "var(--tinta)" }}>{s.origem}</strong></span>}
-        {s.tem_link && <a href={api.linkAuvo(s.os)} target="_blank" rel="noopener noreferrer" style={{ fontWeight: 600 }}>Abrir a OS no Auvo</a>}
+        <button type="button" className="icone" aria-label="Ocultar o detalhe" onClick={p.aoOcultar}>✕</button>
       </div>
 
-      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-        <span className="rotulo">Item selecionado · {pos} de {s.itens.length} do serviço</span>
-        <span style={{ fontSize: 16, lineHeight: "22px", fontWeight: 700 }}>{x.item}</span>
-        <span className="sub">{x.natureza} · {x.situacao} · quantidade {x.qtd}{x.presumida ? " (presumida)" : ""}</span>
-      </div>
-
-      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        <span className="rotulo">Evidência no relatório</span>
-        <blockquote>{s.relato || "Relatório vazio no Auvo."}</blockquote>
-        {x.evidencia && <span className="p12 sub">Trecho usado pelo agente: <strong style={{ color: "var(--tinta)" }}>“{x.evidencia}”</strong></span>}
-        <span className="sub">Campo "Utilizou peça" no Auvo: <strong style={{ color: "var(--tinta)" }}>{s.utilizou || "—"}</strong></span>
-        <span className={x.val_ok ? "ok" : "aviso"}>{x.val_ok ? "●" : "▲"} {x.val_txt}</span>
-      </div>
-
-      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        <span className="rotulo">Sugestão do agente</span>
+      <section aria-label="Sugestão do agente" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        {s.itens.length > 1 && <span className="p12 sub">Item {pos} de {s.itens.length}</span>}
+        <h3 className="det-nome">{x.item}</h3>
+        <span className="sub">{x.natureza} · {x.situacao} · {x.qtd}{x.presumida ? " (presumida)" : ""}</span>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
           <span className={`chip ${classeCls(x.cls)}`}>{x.cls}</span>
-          <span className={`conf-${x.conf}`} style={{ fontWeight: 700 }}>{CONF_SIMB[x.conf]} Confiança {x.conf}</span>
+          <span className={`conf-${x.conf}`} style={{ fontWeight: 700 }}>{CONF_SIMB[x.conf]} Confiança {x.conf.toLowerCase()}</span>
         </div>
-        <span className="sub">{contratoTxt}</span>
-        {ehN1 && (
-          <div className="campo">
-            <label htmlFor="d-cls" style={{ fontSize: 12, color: "var(--tinta)" }}>Corrigir a classificação</label>
-            <select id="d-cls" value={x.cls} disabled={p.ocupado} onChange={(e) => p.aoReclassificar(e.target.value)}>
-              {s.cliente === "HGG" && s.contrato_avaliado && <option>Contrato HGG</option>}
-              <option>Pedido de compra</option>
-              <option>A definir</option>
-            </select>
-          </div>
-        )}
-      </div>
+        {contratoTxt && <span className="sub">{contratoTxt}</span>}
+      </section>
 
-      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        <span className="rotulo">Trilha de aprovação</span>
-        {x.trilha.map((t) => (
-          <div key={t.nivel} className="trilha-linha">
-            <span><strong>{t.nivel}</strong> · {t.quem}{t.papel && <span className="p12 sub"> · {t.papel}</span>}</span>
-            <span style={{ fontWeight: 700, color: t.estado === "Aprovado" ? "var(--ok)" : t.estado === "Reprovado" ? "var(--erro)" : t.estado === "Aguardando" ? "var(--atencao)" : "var(--sub)" }}>
-              {t.estado === "Aprovado" ? "● " : t.estado === "Reprovado" ? "▼ " : t.estado === "Aguardando" ? "▲ " : ""}{t.estado}
-            </span>
+      <section aria-label="Evidência" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        <blockquote>{x.evidencia ? `“${x.evidencia}”` : (s.relato || "Relatório vazio no Auvo.")}</blockquote>
+        {!x.val_ok && <span className="aviso">▲ {x.val_txt}</span>}
+      </section>
+
+      {p.erro && <span className="aviso" role="alert">▲ {p.erro}</span>}
+
+      {podeAgir ? (
+        <section aria-label="Sua decisão" className="decidir">
+          {conflito && <span className="aviso">▲ Você é o técnico autor desta OS. A observação é obrigatória.</span>}
+          {ehN1 && (
+            <div className="campo">
+              <label htmlFor="d-cls">Classificação</label>
+              <select id="d-cls" value={x.cls} disabled={p.ocupado} onChange={(e) => p.aoReclassificar(e.target.value)}>
+                {s.cliente === "HGG" && s.contrato_avaliado && <option>Contrato HGG</option>}
+                <option>Pedido de compra</option>
+                <option>A definir</option>
+              </select>
+            </div>
+          )}
+          <div className="campo">
+            <label htmlFor="d-obs">Observação</label>
+            <textarea id="d-obs" rows={2} value={p.obs} placeholder="Obrigatória para devolver ou reprovar" onChange={(e) => p.setObs(e.target.value)} />
           </div>
-        ))}
-      </div>
+          {bloqueado && <span className="aviso">▲ Escolha Contrato HGG ou Pedido de compra para confirmar.</span>}
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+            <button type="button" className="btn cheio" style={{ flex: "1 1 150px" }} disabled={bloqueado || p.ocupado} onClick={() => p.aoDecidir("aprovar")}>
+              {ehN1 ? "Confirmar sugestão" : "Aprovar"}
+            </button>
+            <button type="button" className="btn" style={{ flex: "1 1 150px" }} disabled={p.ocupado} onClick={() => p.aoDecidir("devolver")}>
+              {ehN1 ? "Devolver ao agente" : "Devolver ao nível anterior"}
+            </button>
+            <button type="button" className="btn perigo" style={{ flex: "1 1 110px" }} disabled={p.ocupado} onClick={() => p.aoDecidir("reprovar")}>Reprovar</button>
+          </div>
+        </section>
+      ) : (
+        <p className="caixa-info">{status[x.fase]}</p>
+      )}
+
+      <details className="mais">
+        <summary>Relato completo e trilha{aguardando ? ` · ${aguardando.nivel} aguardando` : ""}</summary>
+        <div style={{ display: "flex", flexDirection: "column", gap: 8, paddingTop: 8 }}>
+          {x.evidencia && <blockquote>{s.relato || "Relatório vazio no Auvo."}</blockquote>}
+          <span className="sub">Campo "Utilizou peça": <strong style={{ color: "var(--tinta)" }}>{s.utilizou || "não preenchido"}</strong>
+            {x.val_ok && x.val_txt ? ` · ${x.val_txt}` : ""}</span>
+          <span className="sub">{s.tipo} · {s.prog_txt} {s.prog_meta}</span>
+          {s.origem && <span className="sub">Pedido no WhatsApp: <strong style={{ color: "var(--tinta)" }}>{s.origem}</strong></span>}
+          <div>
+            {x.trilha.map((t) => (
+              <div key={t.nivel} className="trilha-linha">
+                <span><strong>{t.nivel}</strong> · {t.quem}</span>
+                <span style={{ fontWeight: 700, color: t.estado === "Aprovado" ? "var(--ok)" : t.estado === "Reprovado" ? "var(--erro)" : t.estado === "Aguardando" ? "var(--atencao)" : "var(--sub)" }}>
+                  {t.estado === "Aprovado" ? "● " : t.estado === "Reprovado" ? "▼ " : t.estado === "Aguardando" ? "▲ " : ""}{t.estado}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </details>
 
       {podeMigrar && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8, alignItems: "flex-start" }}>
@@ -390,30 +393,6 @@ function Detalhe(p: {
             </div>
           </> : <button type="button" className="btn" disabled={p.ocupado} onClick={() => setConfirmarRota(true)}>Passar para a rota atual</button>}
         </div>
-      )}
-      {p.erro && <span className="aviso" role="alert">▲ {p.erro}</span>}
-
-      {podeAgir ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: 10, paddingTop: 4 }}>
-          <span style={{ fontWeight: 700 }}>Decisão do {x.fase_nome} · {eu.nome}</span>
-          {conflito && <span className="aviso">▲ Você é o técnico autor desta OS. A observação é obrigatória.</span>}
-          <div className="campo">
-            <label htmlFor="d-obs" style={{ fontSize: 12, color: "var(--tinta)" }}>Observação (obrigatória para reprovar ou devolver)</label>
-            <textarea id="d-obs" rows={3} value={p.obs} placeholder="Escreva o motivo ou a correção" onChange={(e) => p.setObs(e.target.value)} />
-          </div>
-          {bloqueado && <span className="aviso">▲ Escolha entre Contrato HGG e Pedido de compra antes de confirmar.</span>}
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-            <button type="button" className="btn cheio" style={{ flex: "1 1 150px" }} disabled={bloqueado || p.ocupado} onClick={() => p.aoDecidir("aprovar")}>
-              {ehN1 ? "Confirmar sugestão" : "Aprovar"}
-            </button>
-            <button type="button" className="btn" style={{ flex: "1 1 150px" }} disabled={p.ocupado} onClick={() => p.aoDecidir("devolver")}>
-              {ehN1 ? "Devolver ao agente" : "Devolver ao nível anterior"}
-            </button>
-            <button type="button" className="btn perigo" style={{ flex: "1 1 110px" }} disabled={p.ocupado} onClick={() => p.aoDecidir("reprovar")}>Reprovar</button>
-          </div>
-        </div>
-      ) : (
-        <p className="caixa-info">{status[x.fase]}</p>
       )}
     </aside>
   );

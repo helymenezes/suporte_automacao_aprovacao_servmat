@@ -82,7 +82,7 @@ export function Pedido({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) {
         {erro && <p className="erro-caixa" role="alert">{erro}</p>}
         <section aria-label="Situação dos Pedidos" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "baseline", justifyContent: "space-between" }}>
-            <h2 style={{ margin: 0, fontSize: 18, lineHeight: "24px", fontWeight: 700 }}>Do Pedido à cobrança</h2>
+            <h2>Do Pedido à cobrança</h2>
             <span className="sub">Clique numa situação para filtrar. Clique de novo para ver todas.</span>
           </div>
           <div className="fases">
@@ -115,7 +115,7 @@ export function Pedido({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) {
                 return (
                   <LinhaPed key={chave} l={l} adm={!!dados?.pode_agir} ocupado={ocupado} aberta={aberta === chave}
                     aoAbrir={() => setAberta(aberta === chave ? null : chave)}
-                    aoSolicitar={() => acao(() => api.solicitar(l.os, l.tipo))}
+                    aoSolicitar={(urg) => acao(() => api.solicitar(l.os, l.tipo, urg))}
                     aoCobrar={() => acao(() => api.cobrar(l.os, l.tipo))}
                     aoConferir={(id, d) => acao(() => api.conferirEnvio(id, d))}
                     aoRegistrar={(c) => acao(async () => { await api.registrar(l.os, l.tipo, c); setAberta(null); })} />
@@ -136,10 +136,11 @@ export function Pedido({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) {
 }
 
 function LinhaPed(p: {
-  l: LinhaPedido; adm: boolean; ocupado: boolean; aberta: boolean; aoAbrir: () => void; aoSolicitar: () => void;
+  l: LinhaPedido; adm: boolean; ocupado: boolean; aberta: boolean; aoAbrir: () => void; aoSolicitar: (urgencia: number) => void;
   aoCobrar: () => void; aoConferir: (id: number, d: "entregue" | "nao_entregue") => void; aoRegistrar: (c: Record<string, string>) => void;
 }) {
   const { l } = p;
+  const [urgencia, setUrgencia] = useState(0);
   const escopo = l.itens.map((i) => `${i.qtd}${i.presumida ? " (presumida)" : ""}`).join(" + ");
   const nomes = l.itens.map((i) => i.item).join(", ");
   const solic = envioTxt(l.solicitacao, l.aguardando);
@@ -168,9 +169,15 @@ function LinhaPed(p: {
         <span style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
           <Duas {...solic} />
           {p.adm && podeSolicitar && (
-            <button type="button" className="btn peq" disabled={p.ocupado} onClick={p.aoSolicitar}>
-              {l.solicitacao?.estado === "FALHOU" ? "Tentar de novo" : "Solicitar ao orçamentista"}
-            </button>
+            <>
+              <select aria-label={`Urgência da OS ${l.os}`} value={urgencia} onChange={(e) => setUrgencia(Number(e.target.value))}>
+                <option value={0} disabled>Urgência…</option>
+                {[1, 2, 3, 4].map((n) => <option key={n} value={n}>{"🔴".repeat(n)}</option>)}
+              </select>
+              <button type="button" className="btn peq" disabled={p.ocupado || !urgencia} onClick={() => p.aoSolicitar(urgencia)}>
+                {l.solicitacao?.estado === "FALHOU" ? "Tentar de novo" : "Solicitar ao orçamentista"}
+              </button>
+            </>
           )}
         </span>
         <Duas cima={vinc ? `${vinc[0]}${l.vinculo === "vinculado" && l.pedido_num ? ` ${l.pedido_num}` : ""}` : (l.grupo === "vinc" ? "▲ Vínculo a conferir" : "—")}

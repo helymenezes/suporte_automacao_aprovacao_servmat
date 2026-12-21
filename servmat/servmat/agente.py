@@ -187,6 +187,10 @@ def pendentes(conn: sqlite3.Connection, limite: int = 10) -> list[dict]:
             "relato_hash": o["relato_hash"], "rodada": o["rodada"],
             "devolucoes_do_nivel_1": [r["obs"] for r in devolucoes],
             "devolucao_versao": devolucoes[-1]["id"] if devolucoes else 0, "ja_registrados": ja,
+            # Correções do 1º nível em outras OS do mesmo cliente (as desta OS já vêm em devolucoes_do_nivel_1).
+            "licoes_do_cliente": [dict(r) for r in conn.execute(
+                "SELECT texto, item, os FROM licoes WHERE cliente = ? AND ativa = 1 AND os != ? "
+                "ORDER BY id DESC LIMIT 30", (o["cliente"], o["os"]))],
         })
     return saida
 
