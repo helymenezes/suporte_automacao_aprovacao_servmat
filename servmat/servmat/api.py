@@ -71,6 +71,10 @@ class Conferencia(BaseModel):
     decisao: str
 
 
+class Solicitacao(BaseModel):
+    urgencia: int = Field(ge=1, le=4)   # o PCM escolhe ao enviar: 1 a 4 🔴
+
+
 class Importacao(BaseModel):
     registros: list[dict]
 
@@ -415,12 +419,12 @@ def criar_app(cfg: Config) -> FastAPI:
                 banco.evento(conn, os_num, "concluido", quem, dados={"tipo": tipo, "itens": n})
 
     @app.post("/api/pedidos/{os_num}/{tipo}/solicitar")
-    def solicitar(os_num: str, tipo: str, u=Depends(admin), conn: sqlite3.Connection = Depends(conexao)):
+    def solicitar(os_num: str, tipo: str, d: Solicitacao, u=Depends(admin), conn: sqlite3.Connection = Depends(conexao)):
         linha = _linha(conn, os_num, tipo)
         if not linha["pode_solicitar"]:
             raise HTTPException(422, "Esta linha não está pronta para a solicitação.")
         try:
-            e = envio.solicitar(conn, cfg.envio, os_num, tipo, "solicitacao", u["usuario"], None)
+            e = envio.solicitar(conn, cfg.envio, os_num, tipo, "solicitacao", u["usuario"], None, urgencia=d.urgencia)
         except envio.SemItensParaEnvio as ex:
             raise HTTPException(422, str(ex)) from None
         return dict(e)

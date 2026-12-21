@@ -141,6 +141,7 @@ CREATE TABLE IF NOT EXISTS envios (
   recibo         TEXT NOT NULL DEFAULT '',
   motivo         TEXT NOT NULL DEFAULT '',
   tentativas     INTEGER NOT NULL DEFAULT 0,
+  urgencia       INTEGER NOT NULL DEFAULT 0 CHECK (urgencia BETWEEN 0 AND 4),
   quem           TEXT NOT NULL,
   criado_em      TEXT NOT NULL,
   atualizado_em  TEXT NOT NULL
@@ -221,6 +222,8 @@ def criar(conn: sqlite3.Connection) -> None:
         for coluna in ("itens_ids", "itens_geracoes"):
             if coluna not in envios_colunas:
                 conn.execute(f"ALTER TABLE envios ADD COLUMN {coluna} TEXT NOT NULL DEFAULT '[]'")
+        if "urgencia" not in envios_colunas:
+            conn.execute("ALTER TABLE envios ADD COLUMN urgencia INTEGER NOT NULL DEFAULT 0 CHECK (urgencia BETWEEN 0 AND 4)")
         if "geracao_envio" not in {r[1] for r in conn.execute("PRAGMA table_info(itens)")}:
             conn.execute("ALTER TABLE itens ADD COLUMN geracao_envio TEXT NOT NULL DEFAULT ''")
         # SQLite pode reutilizar o id de uma linha removida. Cada nascimento de
