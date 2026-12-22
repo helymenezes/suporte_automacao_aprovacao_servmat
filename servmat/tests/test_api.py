@@ -18,14 +18,27 @@ def test_painel_exige_login(cliente):
 def test_painel_agrupa_por_servico(cliente):
     entrar(cliente, "hely")
     p = cliente.get("/api/painel").json()
-    assert len(p["servicos"]) == 11
+    assert len(p["servicos"]) == 10 and p["sem_info"] == 1  # a 11ª é a OS sem informação no relato
     s = next(s for s in p["servicos"] if s["os"] == "71741916")
     assert (len(s["itens"]), s["cls"], s["mix"]) == (4, "Misto", "3 peças · 1 material")
     assert s["agora"]["nome"] == "Classificação PCM"
     assert [f["chave"] for f in p["fases"]] == ["relatorio", "nivel:0", "nivel:1", "whats", "pedido", "fim", "reprovado"]
-    assert sum(f["qtd"] for f in p["fases"]) == 15
+    assert sum(f["qtd"] for f in p["fases"]) == 14
     assert all(i["minha_vez"] for i in s["itens"])
     assert "task_url" not in s
+
+
+def test_painel_esconde_os_sem_informacao_e_mantem_item_de_baixa_confianca(cliente, conn):
+    entrar(cliente, "hely")
+    conn.execute("UPDATE itens SET conf = 'Baixa' WHERE os = '71741916'")
+    p = cliente.get("/api/painel").json()
+    itens = [i for s in p["servicos"] for i in s["itens"]]
+    assert all(i["natureza"] != "Não identificado" for i in itens)
+    assert sum(i["conf"] == "Baixa" for i in itens if i["os"] == "71741916") == 4
+    assert next(f["qtd"] for f in p["fases"] if f["chave"] == "relatorio") == 0
+    assert p["sem_info"] == 1
+    # O registro continua no banco: se o relato for corrigido no Auvo, a coleta devolve a OS ao agente.
+    assert conn.execute("SELECT COUNT(*) FROM itens WHERE natureza = 'Não identificado'").fetchone()[0] == 1
 
 
 def test_fluxo_dois_niveis(cliente):
