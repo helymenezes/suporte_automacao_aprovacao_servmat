@@ -7,6 +7,8 @@ Proteções contra sugestão inventada:
 - `relato_hash` precisa ser o do relato atual (o relato mudou → o agente pede os pendentes de novo);
 - "Contrato HGG" só para cliente HGG e só com o número do item do catálogo;
 - a mesma OS/relato/rodada só é aceita uma vez (repetição devolve o mesmo resultado, sem duplicar).
+
+Resposta "sem itens" vale para as outras OS pendentes com o mesmo cliente, tipo, relato e "Utilizou peça" (ver `_iguais`).
 """
 from __future__ import annotations
 
@@ -39,6 +41,10 @@ def normalizar(t: str) -> str:
 
 def hash_relato(relato: str, utilizou: str) -> str:
     return hashlib.sha256(f"{relato}\n--\n{utilizou}".encode()).hexdigest()
+
+
+def _chave(o: sqlite3.Row) -> str:
+    return hashlib.sha256(f"{o['os']}:{o['relato_hash']}:{o['rodada']}".encode()).hexdigest()
 
 
 def _texto(v, nome: str, minimo: int, maximo: int, erros: list[str], pos: str) -> str:
@@ -174,7 +180,10 @@ def _devolucoes(conn: sqlite3.Connection, os_num: str) -> list[sqlite3.Row]:
 def pendentes(conn: sqlite3.Connection, limite: int = 10) -> list[dict]:
     linhas = conn.execute(
         # Rodada mais alta primeiro: devolução do Nível 1 e OS reaberta passam à frente das novas.
-        "SELECT * FROM os WHERE identificacao = 'pendente' ORDER BY rodada DESC, coletada_em, os LIMIT ?",
+        # Depois, um relato de cada texto; as cópias ficam para o fim, porque um "sem itens" já as resolve.
+        "SELECT * FROM os WHERE identificacao = 'pendente' ORDER BY rodada DESC, "
+        "ROW_NUMBER() OVER (PARTITION BY cliente, tipo, relato_hash ORDER BY rodada DESC, coletada_em, os), "
+        "coletada_em, os LIMIT ?",
         (limite,)).fetchall()
     saida = []
     for o in linhas:
@@ -193,6 +202,22 @@ def pendentes(conn: sqlite3.Connection, limite: int = 10) -> list[dict]:
                 "ORDER BY id DESC LIMIT 30", (o["cliente"], o["os"]))],
         })
     return saida
+
+
+def _iguais(conn: sqlite3.Connection, o: sqlite3.Row) -> list[sqlite3.Row]:
+    """Outras OS pendentes com o mesmo cliente, tipo, relato e "Utilizou peça".
+
+    OS com item ou com decisão humana fica de fora, na origem e no destino: ali a resposta depende da correção
+    daquela OS, não só do texto.
+    """
+    livre = ("NOT EXISTS (SELECT 1 FROM itens i WHERE i.os = o.os) "
+             "AND NOT EXISTS (SELECT 1 FROM eventos e WHERE e.os = o.os AND e.tipo = 'decisao')")
+    if not conn.execute(f"SELECT 1 FROM os o WHERE o.os = ? AND {livre}", (o["os"],)).fetchone():
+        return []
+    return conn.execute(
+        f"SELECT * FROM os o WHERE o.identificacao = 'pendente' AND o.os != ? AND o.cliente = ? AND o.tipo = ? "
+        f"AND o.relato_hash = ? AND {livre} ORDER BY o.os",
+        (o["os"], o["cliente"], o["tipo"], o["relato_hash"])).fetchall()
 
 
 def reabrir(conn: sqlite3.Connection, oss: list[str], motivo: str, quem: str) -> dict:
@@ -235,8 +260,7 @@ def aplicar(conn: sqlite3.Connection, payload: dict, agente_nome: str, catalogo:
         rodada = payload.get("rodada", 1)
         if type(rodada) is not int or rodada != o["rodada"]:
             raise Conflito("A rodada desta OS mudou. Peça os pendentes de novo.")
-        chave = hashlib.sha256(f"{os_num}:{o['relato_hash']}:{o['rodada']}".encode()).hexdigest()
-        ja = conn.execute("SELECT n_itens FROM identificacoes WHERE chave = ?", (chave,)).fetchone()
+        ja = conn.execute("SELECT n_itens FROM identificacoes WHERE chave = ?", (_chave(o),)).fetchone()
         if ja is not None:
             return {"os": os_num, "repetida": True, "itens": ja["n_itens"]}
         if o["identificacao"] != "pendente":
@@ -270,15 +294,21 @@ def aplicar(conn: sqlite3.Connection, payload: dict, agente_nome: str, catalogo:
                 "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (os_num, it["item"], it["natureza"], it["situacao"], it["qtd"], it["presumida"], it["cls"], it["conf"],
                  it["contrato_item"], it["val_ok"], it["val_txt"], it["evidencia"], fase, pos, rv, agente_nome, agora))
-        conn.execute("UPDATE os SET identificacao = ?, atualizada_em = ? WHERE os = ?",
-                     ("sem_info" if sem_info else "feita", agora, os_num))
-        conn.execute("INSERT INTO identificacoes (chave, os, relato_hash, rodada, agente, n_itens, recebida_em) "
-                     "VALUES (?,?,?,?,?,?,?)", (chave, os_num, o["relato_hash"], o["rodada"], agente_nome,
-                                                len(itens), agora))
-        banco.evento(conn, os_num, "identificacao_agente", agente_nome, obs=motivo,
-                     dados={"itens": len(itens), "sem_informacao": sem_info, "sem_itens": not itens and not sem_info,
-                            "rodada": o["rodada"]})
-    return {"os": os_num, "repetida": False, "itens": len(itens), "sem_informacao": sem_info}
+        iguais = _iguais(conn, o) if not itens else []
+        for alvo in (o, *iguais):
+            copia = alvo["os"] != os_num
+            conn.execute("UPDATE os SET identificacao = ?, atualizada_em = ? WHERE os = ?",
+                         ("sem_info" if sem_info else "feita", agora, alvo["os"]))
+            conn.execute("INSERT INTO identificacoes (chave, os, relato_hash, rodada, agente, n_itens, recebida_em) "
+                         "VALUES (?,?,?,?,?,?,?)", (_chave(alvo), alvo["os"], alvo["relato_hash"], alvo["rodada"],
+                                                    agente_nome, len(itens), agora))
+            banco.evento(conn, alvo["os"], "identificacao_agente", agente_nome,
+                         obs=f"Mesmo relato da OS {os_num}. {motivo}" if copia else motivo,
+                         dados={"itens": len(itens), "sem_informacao": sem_info,
+                                "sem_itens": not itens and not sem_info, "rodada": alvo["rodada"],
+                                **({"reaproveitada_de": os_num} if copia else {})})
+    r = {"os": os_num, "repetida": False, "itens": len(itens), "sem_informacao": sem_info}
+    return {**r, "reaproveitadas": len(iguais)} if iguais else r
 
 
 def carregar_catalogo(caminho) -> dict:
