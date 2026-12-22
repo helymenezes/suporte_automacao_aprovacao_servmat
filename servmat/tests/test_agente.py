@@ -142,3 +142,62 @@ def test_reabrir_volta_para_o_agente_na_frente_da_fila_e_preserva_decisao_humana
 def test_reabrir_exige_motivo(conn):
     with pytest.raises(ValueError):
         agente.reabrir(conn, ["90000001"], "  ", "hely")
+
+
+ROTINA = "Realizado a preventiva mensal com produto bactericida, equipamento funcionando normal"
+
+
+def _estado(conn, os_):
+    return conn.execute("SELECT identificacao FROM os WHERE os = ?", (os_,)).fetchone()[0]
+
+
+def _sem_itens(conn, o, **k):
+    return agente.aplicar(conn, {"os": o["os"], "relato_hash": o["relato_hash"], "itens": [], "sem_itens": True,
+                                 "motivo": "PMOC de rotina", **k}, "agente:t", CAT)
+
+
+def test_sem_itens_vale_para_as_pendentes_com_o_mesmo_relato(conn):
+    o1 = nova_os(conn, "90000001", relato=ROTINA, utilizou="")
+    o2 = nova_os(conn, "90000002", relato=ROTINA, utilizou="")
+    nova_os(conn, "90000003", relato=ROTINA, utilizou="", cliente="CAMIL")
+    nova_os(conn, "90000004", relato=ROTINA, utilizou="1 correia")
+    nova_os(conn, "90000005", relato=ROTINA, utilizou="")
+    conn.execute("UPDATE os SET tipo = 'Manutenção Corretiva' WHERE os = '90000005'")
+    assert _sem_itens(conn, o1)["reaproveitadas"] == 1
+    assert _estado(conn, "90000002") == "feita"
+    assert [_estado(conn, x) for x in ("90000003", "90000004", "90000005")] == ["pendente"] * 3
+    e = conn.execute("SELECT obs, json_extract(dados, '$.reaproveitada_de') de FROM eventos "
+                     "WHERE os = '90000002' AND tipo = 'identificacao_agente'").fetchone()
+    assert e["de"] == "90000001" and e["obs"].startswith("Mesmo relato da OS 90000001.")
+    # O agente já tinha a cópia na mão: o envio dela vira repetição, não conflito.
+    assert _sem_itens(conn, o2) == {"os": "90000002", "repetida": True, "itens": 0}
+
+
+@pytest.mark.parametrize("payload", [
+    {"itens": [item()]},
+    {"itens": [], "sem_informacao": True, "motivo": "não diz o que foi feito"},
+])
+def test_so_sem_itens_e_reaproveitado(conn, payload):
+    o = nova_os(conn, "90000001")
+    nova_os(conn, "90000002")
+    r = agente.aplicar(conn, {"os": o["os"], "relato_hash": o["relato_hash"], **payload}, "agente:t", CAT)
+    assert "reaproveitadas" not in r and _estado(conn, "90000002") == "pendente"
+
+
+@pytest.mark.parametrize("com_decisao", ["90000001", "90000002"])
+def test_os_com_decisao_humana_nao_empresta_nem_recebe_resposta(conn, com_decisao):
+    o = nova_os(conn, "90000001", relato=ROTINA, utilizou="")
+    nova_os(conn, "90000002", relato=ROTINA, utilizou="")
+    banco.evento(conn, com_decisao, "decisao", "hely", obs="não cobrar", dados={"acao": "devolver"})
+    versao = conn.execute("SELECT max(id) FROM eventos").fetchone()[0] if com_decisao == o["os"] else 0
+    assert "reaproveitadas" not in _sem_itens(conn, o, devolucao_versao=versao)
+    assert _estado(conn, "90000002") == "pendente"
+
+
+def test_fila_traz_um_relato_de_cada_e_deixa_as_copias_para_o_fim(conn):
+    for n in (1, 2, 3):
+        nova_os(conn, f"9000000{n}", relato=ROTINA, utilizou="")
+    nova_os(conn, "90000004", relato="Outro relato qualquer", utilizou="")
+    nova_os(conn, "90000005", relato=ROTINA, utilizou="")
+    conn.execute("UPDATE os SET rodada = 2 WHERE os = '90000005'")  # reaberta continua na frente
+    assert [x["os"] for x in agente.pendentes(conn, 10)] == ["90000005", "90000004", "90000001", "90000002", "90000003"]
