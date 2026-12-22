@@ -28,6 +28,7 @@ Acompanhamento do Pedido, Níveis de aprovação e Avaliação no celular.
 | S-D19 | **Ensaio**: `python -m servmat ensaio` põe as 11 OS do esboço como pendentes e sem itens (ou `--do-historico N`, OS reais do histórico). | Testar a skill de identificação no OpenClaw e comparar com a classificação feita à mão, sem ligar a coleta. |
 | S-D17 | **Áudio** gravado no navegador, guardado em `dados/audios/` e ligado à decisão. Transcrição opcional por serviço compatível com `POST /v1/audio/transcriptions`; o texto sempre passa pela pessoa antes de entrar na observação. | Avaliação rápida no campo, sem depender de um fornecedor. |
 | S-D20 | **Relato igual, uma leitura só:** a resposta "sem itens" do agente vale também para as OS pendentes com o mesmo cliente, tipo, relato e "Utilizou peça" (texto exato). A trilha da cópia guarda `reaproveitada_de`. Não vale para resposta com itens ou sem informação, nem para OS com item ou decisão humana. A fila entrega primeiro um relato de cada texto. | A PMOC repete o mesmo texto em muitas OS; reler cada cópia só gasta cota de IA. |
+| S-D21 | **OS sem informação no relato** ("Sem material, peça ou serviço no texto") não aparece na lista nem na contagem das fases; `/api/painel` só informa o total em `sem_info`. Item de baixa confiança que cita peça, material ou serviço continua na lista. | Não há o que aprovar nela: quem resolve é o técnico, corrigindo o relato no Auvo. |
 
 ## Fases do item
 

@@ -578,8 +578,10 @@ def montar_painel(conn: sqlite3.Connection, usuario: str, *, pode_migrar: bool =
                "OR atualizada_em >= ?")
     # Item devolvido ao agente fica com ele até a nova identificação: sai do painel e só conta em "com o agente".
     # Itens da mesma OS que estão com uma pessoa seguem visíveis.
+    # "Não identificado" (relato sem informação) não é item a decidir: a OS só conta em "sem_info".
     for r in conn.execute(f"SELECT itens.* FROM itens JOIN ({selecao}) AS visiveis USING (os) "
                           "WHERE NOT (itens.fase = 'relatorio' AND visiveis.identificacao = 'pendente') "
+                          "AND itens.natureza != 'Não identificado' "
                           "ORDER BY itens.id", (corte,)):
         d = dict(r)
         d.pop("geracao_envio", None)
@@ -604,12 +606,14 @@ def montar_painel(conn: sqlite3.Connection, usuario: str, *, pode_migrar: bool =
     ligados = {r[0] for r in conn.execute("SELECT cliente FROM contratos_cliente WHERE ligado = 1")}
     servicos = []
     linhas = conn.execute(f"{selecao} ORDER BY visita_em DESC, coletada_em DESC, os DESC", (corte,)).fetchall()
-    sem_itens = aguardando = 0
+    sem_itens = sem_info = aguardando = 0
     for o in linhas:
         its = itens_por_os.get(o["os"], [])
         if not its:
             if o["identificacao"] == "pendente":
                 aguardando += 1  # com o agente (nova ou devolvida): volta quando ele identificar
+            elif o["identificacao"] == "sem_info":
+                sem_info += 1  # o relato não diz o que foi feito: fora da fila até o técnico corrigir no Auvo
             else:
                 sem_itens += 1  # identificada sem nada a comprar (ex.: PMOC de rotina): fora da fila
             continue
@@ -638,4 +642,5 @@ def montar_painel(conn: sqlite3.Connection, usuario: str, *, pode_migrar: bool =
     for f in ("whats", "pedido", "fim", "reprovado"):
         fases.append({"chave": f, "nome": regras.NOME_FASE[f], "quem": regras.QUEM_FASE[f], "qtd": contagem.get((f, None), 0)})
     return {"gerado_em": banco.agora(), "rota_versao": versao_atual, "fases": fases,
-            "aguardando_agente": aguardando, "sem_itens": sem_itens, "servicos": servicos}
+            "aguardando_agente": aguardando, "sem_itens": sem_itens, "sem_info": sem_info,
+            "servicos": servicos}
