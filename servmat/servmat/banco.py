@@ -247,6 +247,14 @@ def criar(conn: sqlite3.Connection) -> None:
     if "visita_em" not in {r[1] for r in conn.execute("PRAGMA table_info(os)")}:
         conn.execute("ALTER TABLE os ADD COLUMN visita_em TEXT NOT NULL DEFAULT ''")
     with Transacao(conn):
+        if "auvo_ids" not in {r[1] for r in conn.execute("PRAGMA table_info(omie_leituras)")}:
+            conn.execute("ALTER TABLE omie_leituras ADD COLUMN auvo_ids TEXT NOT NULL DEFAULT '[]'")
+        if "origem" not in {r[1] for r in conn.execute("PRAGMA table_info(omie_vinculos)")}:
+            conn.execute("ALTER TABLE omie_vinculos ADD COLUMN origem TEXT NOT NULL DEFAULT 'sugestão'")
+            conn.execute("ALTER TABLE omie_vinculos ADD COLUMN decisao TEXT NOT NULL DEFAULT ''")
+            conn.execute("ALTER TABLE omie_vinculos ADD COLUMN em TEXT")
+            conn.execute("UPDATE omie_vinculos SET origem='manual',decisao=estado "
+                         "WHERE estado IN ('confirmado','rejeitado')")
         if "sessao_versao" not in {r[1] for r in conn.execute("PRAGMA table_info(usuarios)")}:
             conn.execute("ALTER TABLE usuarios ADD COLUMN sessao_versao INTEGER NOT NULL DEFAULT 1")
         envios_colunas = {r[1] for r in conn.execute("PRAGMA table_info(envios)")}

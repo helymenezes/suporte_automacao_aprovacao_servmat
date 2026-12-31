@@ -15,6 +15,7 @@ OPERACOES = {
     "os": ("servicos/os", "ListarOS", "osCadastro"),
     "nfe": ("produtos/nfconsultar", "ListarNF", "nfCadastro"),
 }
+CAMPOS_OS = ("cObs", "cObsInt", "cCodIntPed", "cNumPedido")
 TAMANHO = 50
 LIMITE = 100
 MAX_BYTES = 12 * 1024 * 1024
@@ -34,6 +35,8 @@ class Conta:
     auvo: tuple[str, ...]
     contrato: str
     fornecedores: tuple[str, ...] = ()
+    campo_os: str = ""
+    contrato_compra: str = ""
 
     @classmethod
     def carregar(cls, env):
@@ -52,12 +55,16 @@ class Conta:
                 raise Falha("configuracao")
             return lista
         contrato = env.get("SERVMAT_OMIE_CONTRATO", "").strip()
-        if len(contrato) > 80:
+        campo = env.get("SERVMAT_OMIE_CAMPO_OS", "").strip()
+        compra = env.get("SERVMAT_OMIE_CONTRATO_COMPRA", "").strip()
+        if campo and (campo not in CAMPOS_OS or not compra or not contrato):
+            raise Falha("configuracao")
+        if len(contrato) > 80 or len(compra) > 20:
             raise Falha("configuracao")
         return cls(valor("EMPRESA", r"[\w.-]{1,48}"), valor("APP_KEY"), valor("APP_SECRET"),
                    valor("CLIENTE", r"[\w .-]{1,60}"), valor("COD_CLIENTE", "[1-9][0-9]{0,19}"),
                    ids("AUVO_CLIENTES"), contrato,
-                   ids("FORNECEDORES") if env.get("SERVMAT_OMIE_FORNECEDORES") else ())
+                   ids("FORNECEDORES") if env.get("SERVMAT_OMIE_FORNECEDORES") else (), campo, compra)
 
 
 class _SemDesvio(request.HTTPRedirectHandler):
@@ -139,7 +146,38 @@ def referencias(textos):
     return {k: sorted(v) for k, v in refs.items()}
 
 
-def documento(tipo, r):
+# Apenas o campo homologado pode provar a OS. Cada fragmento inteiro tem rótulo próprio.
+_ROTULO = re.compile(
+    r"(?:O\.?S\.?(?:\s+AUVO)?|AUVO\s+O\.?S\.?)"
+    r"(?:\s+N[º°o.]*)?(?:\s*[:#=-]\s*|\s+)([0-9]{4,20})", re.I)
+
+
+def _compra(h, conta, refs):
+    campo = conta.campo_os if conta else ""
+    contrato = h.get("cContrato")
+    if contrato is not None and not isinstance(contrato, str):
+        raise Falha("formato")
+    contrato = (contrato or "").strip()
+    if conta and conta.contrato_compra and contrato and contrato != conta.contrato_compra:
+        return None  # Outro contrato de compra, mesmo fornecedor.
+    info = dict(campo=campo, contrato=contrato, exatas=[])
+    valor = h.get(campo)
+    if (campo not in CAMPOS_OS or not isinstance(valor, str) or not contrato or not conta.contrato
+            or contrato != conta.contrato_compra):
+        return info
+    numeros = set()
+    for parte in re.split(r"[;,\n]", valor.strip()):
+        m = _ROTULO.fullmatch(parte.strip())
+        if not m or not m[1].strip("0"):
+            return info
+        numeros.add(m[1])
+    # Um segundo campo que cita outras OS deixa a interpretação para o administrador.
+    if set(refs["os"]) <= numeros:
+        info["exatas"] = sorted(numeros)
+    return info
+
+
+def documento(tipo, r, conta=None):
     if not isinstance(r, dict):
         raise Falha("formato")
     pai = ""
@@ -170,8 +208,15 @@ def documento(tipo, r):
         cod, textos = "", []
     if type(numero) not in (str, int) or not str(numero).strip() or len(str(numero)) > 60:
         raise Falha("formato")
+    refs = referencias(textos)
+    if tipo == "compra":
+        compra = _compra(h, conta, refs)
+        if compra is None:
+            return {"codigo": _id(chave), "fora": True}
+        refs["os"] = sorted(set(refs["os"]) | set(compra["exatas"]))
+        refs["compra"] = compra
     return dict(tipo=tipo, codigo=_id(chave), numero=str(numero).strip(), parceiro=_id(cliente),
-                integracao=str(cod or "")[:80], pedido_pai=pai, refs=referencias(textos))
+                integracao=str(cod or "")[:80], pedido_pai=pai, refs=refs)
 
 
 def listar(conta: Conta, tipo: str, inicio: date, fim: date, transporte=None):
@@ -199,12 +244,12 @@ def listar(conta: Conta, tipo: str, inicio: date, fim: date, transporte=None):
                 raise Falha("incompleto")
             totais = paginas, total
             for item in itens:
-                doc = documento(tipo, item)
+                doc = documento(tipo, item, conta)
                 if doc["codigo"] in vistos:
                     raise Falha("duplicado")
                 vistos.add(doc["codigo"])
                 if tipo == "compra":
-                    if doc["parceiro"] not in conta.fornecedores:
+                    if doc.get("fora") or doc["parceiro"] not in conta.fornecedores:
                         continue
                 elif doc["parceiro"] != conta.codigo:
                     raise Falha("cliente_divergente")
