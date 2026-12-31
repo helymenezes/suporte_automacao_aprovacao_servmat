@@ -8,10 +8,11 @@ porque precisam ser conferidos na central antes do primeiro uso (ver docs/ARQUIT
 from __future__ import annotations
 
 import sqlite3
+import json
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from . import agente, banco
+from . import agente, banco, omie
 from .central import Central
 
 STATUS_FINALIZADA = 5
@@ -101,6 +102,9 @@ def mapear(t: dict, cfg: dict) -> dict | None:
     tecnico = str(t.get("userToName") or "")
     task_date, check_in = data_auvo(t.get("taskDate")), data_auvo(t.get("checkInDate") or t.get("checkOutDate"))
     return {
+        "cliente_id": str(t.get("customerId") or ""),
+        "externo": str(t.get("externalId") or ""),
+        "soulmv": omie.referencias([relato, t.get("orientation"), t.get("externalId")])["soulmv"],
         "os": str(t["taskID"]), "cliente": cliente, "area": str(t.get("customerDescription") or ""),
         "equipamento": str(t.get(cfg.get("campo_equipamento", "equipmentName")) or ""),
         "tipo": tipo, "tecnico": tecnico, "relato": relato, "utilizou": utilizou,
@@ -110,6 +114,19 @@ def mapear(t: dict, cfg: dict) -> dict | None:
         "visita_em": check_in.strftime("%Y-%m-%dT%H:%M:%S") if check_in else "",
         "task_url": str(t.get("taskUrl") or ""),
     }
+
+
+def _referencias(conn, linha):
+    chave = (linha["os"], linha.get("cliente_id", ""), linha.get("externo", ""),
+             json.dumps(linha.get("soulmv", [])))
+    anterior = conn.execute("SELECT * FROM referencias_auvo WHERE os=?", chave[:1]).fetchone()
+    if anterior:
+        if tuple(anterior) == chave:
+            return
+        conn.execute("UPDATE omie_vinculos SET estado='desatualizado', versao=versao+1 WHERE os=?", chave[:1])
+        banco.evento(conn, chave[0], "referencias_alteradas", "coleta")
+    conn.execute("INSERT INTO referencias_auvo VALUES(?,?,?,?) ON CONFLICT(os) DO UPDATE SET "
+                 "cliente_id=excluded.cliente_id, externo=excluded.externo, soulmv=excluded.soulmv", chave)
 
 
 def gravar(conn: sqlite3.Connection, linha: dict, rel: Relatorio) -> None:
@@ -124,10 +141,12 @@ def gravar(conn: sqlite3.Connection, linha: dict, rel: Relatorio) -> None:
                 (linha["os"], linha["cliente"], linha["area"], linha["equipamento"], linha["tipo"], linha["tecnico"],
                  linha["relato"], linha["utilizou"], linha["relato_hash"], linha["prog_txt"], linha["prog_meta"],
                  linha["visita_em"], linha["task_url"], agora, agora))
+            _referencias(conn, linha)
             banco.evento(conn, linha["os"], "coletada", "coleta")
             rel.novas += 1
             rel.os_novas.append(linha["os"])
             return
+        _referencias(conn, linha)
         if o["relato_hash"] == linha["relato_hash"]:
             conn.execute("UPDATE os SET task_url = ?, tecnico = ?, area = ?, visita_em = ? WHERE os = ?",
                          (linha["task_url"] or o["task_url"], linha["tecnico"], linha["area"],

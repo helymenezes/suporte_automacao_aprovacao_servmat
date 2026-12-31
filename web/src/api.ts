@@ -1,4 +1,4 @@
-import type { Envio, Niveis, Nivel, Painel, Pedidos, Usuario } from "./tipos";
+import type { BuscaOmie, Envio, Niveis, Nivel, Painel, Pedidos, Usuario } from "./tipos";
 
 export class ErroApi extends Error {
   constructor(public status: number, mensagem: string) {
@@ -33,6 +33,9 @@ async function chamar<T>(caminho: string, metodo = "GET", corpo?: unknown): Prom
 export type Acao = "aprovar" | "devolver" | "reprovar";
 
 export const api = {
+  buscarOmie: (termo: string) => chamar<BuscaOmie>("/api/omie/buscar", "POST", { termo }),
+  revisarOmie: (id: number, versao: number, decisao: string) =>
+    chamar<{ ok: boolean }>("/api/omie/vinculos/" + id, "POST", { versao, decisao }),
   eu: () => chamar<Usuario>("/api/eu"),
   entrar: (usuario: string, senha: string) => chamar<Usuario>("/api/login", "POST", { usuario, senha }),
   sair: () => chamar<{ ok: boolean }>("/api/logout", "POST", {}),

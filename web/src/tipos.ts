@@ -106,6 +106,7 @@ export interface LinhaPedido {
   equipamento: string;
   area: string;
   itens: { id: number; item: string; qtd: string; presumida: boolean; situacao: string; fase: Fase; fase_nome: string }[];
+  numeros: string[];
   pedido_num: string;
   vinculo: "" | "a_conferir" | "vinculado" | "nao_localizado";
   aceite: "" | "aguardando" | "aceito" | "parcial" | "recusado";
@@ -127,10 +128,22 @@ export interface LinhaPedido {
   solicitacao_legada_sem_escopo?: boolean;
 }
 
+export type Leitura = { ultima_em: string | null; resumo: string; estado: string; em: string };
+export type VinculoOmie = { id: number; os: string; evidencia: string; estado: string; versao: number };
+export type BuscaOmie = {
+  leituras: { tipo: string; empresa: string; cliente: string; contrato: string; inicio: string; fim: string;
+    estado: string; erro: string | null; quantidade: number | null; em: string; ultimo_sucesso: string | null;
+    de: string | null; ate: string | null }[];
+  documentos: { id: number; empresa: string; cliente: string; contrato: string; tipo: string; codigo: string;
+    numero: string; pedido_pai: string; parceiro: string; atual: number; vinculos: VinculoOmie[] }[];
+  locais: { os: string; cliente: string; cliente_id: string | null; soulmv: string[]; numeros: string[] }[];
+  truncado: boolean;
+};
+
 export interface Pedidos {
   gerado_em: string;
   grupos: { chave: string; nome: string; qtd: number }[];
-  integracoes: { comercial: { ultima_em: string; resumo: string } | null; planilha: { ultima_em: string; resumo: string } | null };
+  integracoes: { comercial: Leitura | null; planilha: Leitura | null };
   linhas: LinhaPedido[];
   envio_real: boolean;
   destino: string;

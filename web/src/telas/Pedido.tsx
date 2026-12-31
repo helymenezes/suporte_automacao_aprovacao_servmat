@@ -1,10 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ErroApi } from "../api";
+import { Omie } from "./Omie";
 import { Cabecalho } from "../componentes/Cabecalho";
-import type { Envio, LinhaPedido, Pedidos, Usuario } from "../tipos";
+import type { Leitura, Envio, LinhaPedido, Pedidos, Usuario } from "../tipos";
 
 const quando = (iso?: string | null) =>
   iso ? new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+
+function leitura(l?: Leitura | null) {
+  if (!l) return "sem leitura";
+  return l.estado === "sucesso" ? "sucesso " + quando(l.ultima_em) :
+    l.estado + " " + quando(l.em) + (l.ultima_em ? " · último sucesso " + quando(l.ultima_em) : " · sem sucesso");
+}
 
 function Duas({ cima, baixo, cor }: { cima: string; baixo?: string; cor?: string }) {
   return (
@@ -66,20 +73,23 @@ export function Pedido({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) {
     } finally { setOcupado(false); }
   }
 
-  const linhas = (dados?.linhas ?? []).filter((l) => !filtro || l.grupo === filtro);
+  const [busca, setBusca] = useState("");
+  const linhas = (dados?.linhas ?? []).filter((l) => (!filtro || l.grupo === filtro) &&
+    (!busca.trim() || l.os.includes(busca.trim()) || l.numeros.some(n => n.includes(busca.trim()))));
   const nOs = new Set(linhas.map((l) => l.os)).size;
   const integ = dados?.integracoes;
 
   return (
     <div style={{ minHeight: "100vh" }}>
       <Cabecalho eu={eu} aoSair={aoSair} pilulas={dados && <>
-        <span className={`pilula${integ?.comercial ? "" : " aviso"}`}>Sistema comercial: {integ?.comercial ? `leitura ${quando(integ.comercial.ultima_em)}` : "sem leitura"}</span>
-        <span className={`pilula${integ?.planilha ? "" : " aviso"}`}>Planilha do cliente: {integ?.planilha ? `leitura ${quando(integ.planilha.ultima_em)}` : "sem leitura"}</span>
+        <span className={`pilula${integ?.comercial?.estado === "sucesso" ? "" : " aviso"}`}>Sistema comercial: {leitura(integ?.comercial)}</span>
+        <span className={`pilula${integ?.planilha?.estado === "sucesso" ? "" : " aviso"}`}>Planilha do cliente: {leitura(integ?.planilha)}</span>
         <span className={`pilula${dados.envio_real ? "" : " aviso"}`}>{dados.envio_real ? `WhatsApp real · ${dados.destino}` : "Envio simulado (piloto)"}</span>
       </>} />
 
       <main className="fila">
         {erro && <p className="erro-caixa" role="alert">{erro}</p>}
+        {dados?.pode_agir && <Omie />}
         <section aria-label="Situação dos Pedidos" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "baseline", justifyContent: "space-between" }}>
             <h2>Do Pedido à cobrança</h2>
@@ -99,6 +109,8 @@ export function Pedido({ eu, aoSair }: { eu: Usuario; aoSair: () => void }) {
         <section aria-label="Pedidos por OS" className="lista" style={{ flex: "none" }}>
           <div className="lista-topo">
             <h2>Pedidos por OS</h2>
+            <input type="search" placeholder="Filtrar OS ou pedido" aria-label="Filtrar OS ou pedido"
+              value={busca} onChange={e => setBusca(e.target.value)} />
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
               <span className="sub">{nOs} OS · {linhas.length} linhas</span>
               <button type="button" className="btn fino peq" onClick={carregar}>Atualizar</button>
@@ -180,8 +192,8 @@ function LinhaPed(p: {
             </>
           )}
         </span>
-        <Duas cima={vinc ? `${vinc[0]}${l.vinculo === "vinculado" && l.pedido_num ? ` ${l.pedido_num}` : ""}` : (l.grupo === "vinc" ? "▲ Vínculo a conferir" : "—")}
-          baixo={l.grupo === "vinc" && l.todos_aplicados && !l.vinculo ? "Peça já aplicada: pode existir Pedido" : (l.vinculo !== "vinculado" ? l.pedido_num : "")}
+        <Duas cima={l.numeros.length > 1 ? "Conferir vários pedidos" : vinc ? `${vinc[0]}${l.vinculo === "vinculado" && l.pedido_num ? ` ${l.pedido_num}` : ""}` : (l.grupo === "vinc" ? "▲ Vínculo a conferir" : "—")}
+          baixo={l.numeros.length > 1 ? l.numeros.join(" · ") : !l.itens.length ? "Sem itens · " + l.pedido_num : l.grupo === "vinc" && l.todos_aplicados && !l.vinculo ? "Peça já aplicada: pode existir Pedido" : (l.vinculo !== "vinculado" ? l.pedido_num : "")}
           cor={vinc?.[1] ?? (l.grupo === "vinc" ? "var(--atencao)" : "var(--sub)")} />
         <Duas cima={cli ? cli[0] : (l.tipo === "contrato" ? "—" : "Sem informação")} baixo={l.aceite_obs} cor={cli?.[1] ?? "var(--sub)"} />
         <Duas cima={EXEC[l.execucao] ?? "—"} baixo={l.todos_aplicados ? "Na visita de origem" : l.execucao_meta}
@@ -255,6 +267,7 @@ function Registro({ l, ocupado, aoSalvar, aoFechar }: { l: LinhaPedido; ocupado:
   };
   return (
     <div style={{ padding: "0 16px 16px" }}>
+      {l.pedido_num && <p>Outro número será registrado como pedido adicional. A rota ficará bloqueada para conferência.</p>}
       <div className="filtros" style={{ background: "var(--fundo)" }}>
         {campo("pedido_num", "Nº do Pedido")}
         {campo("vinculo", "Vínculo com a OS", [["", "—"], ["a_conferir", "A conferir"], ["vinculado", "Vinculado"], ["nao_localizado", "Não localizado"]])}
