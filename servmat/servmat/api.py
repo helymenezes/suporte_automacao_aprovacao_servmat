@@ -13,6 +13,7 @@ import json
 import logging
 import re
 import sqlite3
+from contextlib import nullcontext
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -25,7 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from . import agente, audio, auth, banco, coleta, envio, historico, pedidos, regras
+from . import agente, audio, auth, banco, coleta, envio, historico, observacao, pedidos, regras
 from .central import Central
 from .config import Config
 
@@ -61,6 +62,15 @@ class Rota(BaseModel):
 
 class EstadoLicao(BaseModel):
     ativa: bool
+
+
+class BuscaOmie(BaseModel):
+    termo: str = Field(max_length=120)
+
+
+class RevisaoOmie(BaseModel):
+    versao: int = Field(ge=1)
+    decisao: str
 
 
 class Registro(BaseModel):
@@ -395,6 +405,22 @@ def criar_app(cfg: Config) -> FastAPI:
         return {"versao": versao}
 
     # ---------- acompanhamento do pedido ----------
+    @app.post("/api/omie/buscar")
+    def buscar_omie(d: BuscaOmie, u=Depends(admin), conn: sqlite3.Connection = Depends(conexao)):
+        # POST local para não gravar identificadores na URL ou nos logs de acesso.
+        conn.execute("BEGIN")
+        try:
+            return observacao.buscar(conn, d.termo)
+        finally:
+            conn.rollback()
+
+    @app.post("/api/omie/vinculos/{identificador}")
+    def revisar_omie(identificador: int, d: RevisaoOmie, u=Depends(admin),
+                     conn: sqlite3.Connection = Depends(conexao)):
+        if not observacao.revisar(conn, identificador, d.versao, d.decisao, u["usuario"]):
+            raise HTTPException(409, "Sugestão indisponível ou alterada. Atualize a busca.")
+        return {"ok": True}
+
     @app.get("/api/pedidos")
     def ver_pedidos(u=Depends(usuario_atual), conn: sqlite3.Connection = Depends(conexao)):
         return dict(pedidos.montar(conn), envio_real=cfg.envio.real, destino=cfg.envio.nome_destino,
@@ -406,13 +432,13 @@ def criar_app(cfg: Config) -> FastAPI:
             raise HTTPException(404, "Não há itens desta OS nesta rota.")
         return linha
 
-    def _concluir(conn, os_num: str, tipo: str, quem: str) -> None:
+    def _concluir(conn, os_num: str, tipo: str, quem: str, verificada=False) -> None:
         """Linha em 'Cobrança solicitada' (ou contrato faturável): os itens aprovados vão para Concluído."""
-        if _linha(conn, os_num, tipo)["grupo"] != "cobs":
+        if not verificada and _linha(conn, os_num, tipo)["grupo"] != "cobs":
             return
         clss = (regras.CONTRATO,) if tipo == "contrato" else (regras.PEDIDO, regras.A_DEFINIR)
         marcas = ",".join("?" * len(clss))
-        with banco.Transacao(conn):
+        with nullcontext() if conn.in_transaction else banco.Transacao(conn):
             n = conn.execute(f"UPDATE itens SET fase = 'fim', versao = versao + 1 WHERE os = ? AND cls IN ({marcas}) "
                              "AND fase IN ('whats', 'pedido')", (os_num, *clss)).rowcount
             if n:
@@ -438,14 +464,16 @@ def criar_app(cfg: Config) -> FastAPI:
         p = conn.execute("SELECT * FROM pedidos WHERE os = ? AND tipo = ?", (os_num, tipo)).fetchone()
         its = [i for i in conn.execute("SELECT * FROM itens WHERE os = ? AND fase IN ('whats', 'pedido')", (os_num,))
                if pedidos.tipo_de(i["cls"]) == tipo]
-        e = envio.solicitar(conn, cfg.envio, os_num, tipo, "cobranca", u["usuario"], envio.texto_cobranca(o, its, p))
+        try:
+            e = envio.solicitar(conn, cfg.envio, os_num, tipo, "cobranca", u["usuario"], envio.texto_cobranca(o, its, p))
+        except envio.SemItensParaEnvio as ex:
+            raise HTTPException(422, str(ex)) from None
         _concluir(conn, os_num, tipo, u["usuario"])
         return dict(e)
 
     @app.post("/api/pedidos/{os_num}/{tipo}/registro")
     def registrar(os_num: str, tipo: str, d: Registro, u=Depends(admin), conn: sqlite3.Connection = Depends(conexao)):
-        pedidos.registrar_manual(conn, os_num, tipo, d.campos, u["usuario"])
-        _concluir(conn, os_num, tipo, u["usuario"])
+        pedidos.registrar_manual(conn, os_num, tipo, d.campos, u["usuario"], _concluir)
         return {"ok": True}
 
     @app.post("/api/envios/{envio_id}/conferir")
@@ -464,14 +492,8 @@ def criar_app(cfg: Config) -> FastAPI:
     def integrar(fonte: str, d: Importacao, conn: sqlite3.Connection = Depends(conexao)):
         if fonte not in pedidos.CAMPOS:
             raise HTTPException(404, "fonte desconhecida")
-        r = pedidos.importar(conn, fonte, d.registros, f"integracao:{fonte}")
-        for reg in d.registros:
-            if isinstance(reg, dict) and reg.get("tipo") in ("compra", "contrato"):
-                try:
-                    _concluir(conn, str(reg.get("os")), reg["tipo"], f"integracao:{fonte}")
-                except HTTPException:
-                    pass
-        return r
+        r = pedidos.importar(conn, fonte, d.registros, f"integracao:{fonte}", _concluir)
+        return JSONResponse(r, status_code={"parcial": 207, "falhou": 422, "vazio": 422}.get(r["estado"], 200))
 
     # ---------- agente do OpenClaw ----------
     @app.get("/api/agente/pendentes", dependencies=[Depends(exige(cfg.agente_token))])

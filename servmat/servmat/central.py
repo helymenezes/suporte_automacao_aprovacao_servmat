@@ -101,28 +101,51 @@ class Central:
     @staticmethod
     def _entidades(resp) -> tuple[list[dict], int | None]:
         if resp is None:
-            return [], 0
+            raise ErroCentral("A rota de tarefas respondeu 404.")
         if isinstance(resp, list):
             return resp, None
         r = resp.get("result", resp)
         if isinstance(r, list):
             return r, None
-        lista = r.get("entityList") or r.get("entities") or []
+        lista = r.get("entityList", r.get("entities"))
+        if not isinstance(lista, list):
+            raise ErroCentral("Lista de tarefas ausente ou inválida.")
         total = (r.get("pagedSearchReturnData") or {}).get("totalItems")
-        return lista, total
+        if total is not None and not re.fullmatch("[0-9]+", str(total)):
+            raise ErroCentral("Total de tarefas inválido.")
+        return lista, int(total) if total is not None else None
 
     def listar_tarefas(self, inicio: datetime, fim: datetime, campos: str, max_paginas: int = 100) -> Listagem:
         filtro = {"startDate": inicio.strftime("%Y-%m-%dT%H:%M:%S"), "endDate": fim.strftime("%Y-%m-%dT%H:%M:%S")}
         tarefas: list[dict] = []
+        vistos = set()
+        esperado = None
         for pagina in range(1, max_paginas + 1):
             try:
                 resp = self.get("/api/auvo/tasks/", {"paramFilter": json.dumps(filtro), "page": pagina,
                                                      "pageSize": self.page_size, "order": "asc",
                                                      "selectfields": campos})
+                lista, total = self._entidades(resp)
+                if pagina == 1:
+                    esperado = total
+                if esperado != total:
+                    raise ErroCentral("Total de tarefas mudou durante a consulta.")
+                for tarefa in lista:
+                    if not isinstance(tarefa, dict) or not tarefa.get("taskID"):
+                        raise ErroCentral("Tarefa sem identificador.")
+                    chave = str(tarefa["taskID"])
+                    if chave in vistos:
+                        raise ErroCentral("A central repetiu uma tarefa.")
+                    vistos.add(chave)
+                    tarefas.append(tarefa)
+                if total is not None and len(tarefas) > total:
+                    raise ErroCentral("A central enviou mais tarefas que o total.")
+                if len(lista) < self.page_size or len(tarefas) == total:
+                    if total is not None and len(tarefas) != total:
+                        raise ErroCentral("Página de tarefas incompleta.")
+                    return Listagem(tarefas, True)
             except ErroCentral as e:
                 return Listagem(tarefas, False, redigir(str(e)))
-            lista, total = self._entidades(resp)
-            tarefas.extend(lista)
-            if not lista or len(lista) < self.page_size or (total is not None and len(tarefas) >= total):
-                return Listagem(tarefas, True)
+            except (AttributeError, TypeError, ValueError):
+                return Listagem(tarefas, False, "Formato de tarefas inválido.")
         return Listagem(tarefas, False, f"mais de {max_paginas} páginas")

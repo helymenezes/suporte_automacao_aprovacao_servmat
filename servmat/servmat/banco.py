@@ -198,6 +198,37 @@ def agora() -> str:
     return datetime.now(FUSO).isoformat(timespec="seconds")
 
 
+RASTREIO = """
+CREATE TABLE IF NOT EXISTS pedido_numeros(
+ os TEXT, tipo TEXT, numero TEXT, fonte TEXT, criado_em TEXT, campos TEXT,
+ PRIMARY KEY(os,tipo,numero), FOREIGN KEY(os,tipo) REFERENCES pedidos(os,tipo) ON DELETE CASCADE
+);
+INSERT OR IGNORE INTO pedido_numeros SELECT os,tipo,pedido_num,fonte,atualizado_em,'{}'
+ FROM pedidos WHERE pedido_num<>'';
+CREATE TABLE IF NOT EXISTS importacoes(
+ id INTEGER PRIMARY KEY, fonte TEXT, em TEXT, estado TEXT, recebidas INTEGER, gravadas INTEGER, erros INTEGER
+);
+CREATE TABLE IF NOT EXISTS referencias_auvo(
+ os TEXT PRIMARY KEY REFERENCES os(os) ON DELETE CASCADE, cliente_id TEXT, externo TEXT, soulmv TEXT
+);
+CREATE TABLE IF NOT EXISTS omie_leituras(
+ id INTEGER PRIMARY KEY, empresa TEXT, cliente TEXT, conta TEXT, contrato TEXT, tipo TEXT,
+ inicio TEXT, fim TEXT, em TEXT, estado TEXT, quantidade INTEGER, erro TEXT
+);
+CREATE TABLE IF NOT EXISTS omie_documentos(
+ id INTEGER PRIMARY KEY, empresa TEXT, tipo TEXT, codigo TEXT, numero TEXT, parceiro TEXT, integracao TEXT,
+ pedido_pai TEXT, refs TEXT, leitura INTEGER REFERENCES omie_leituras(id),
+ UNIQUE(empresa,tipo,codigo)
+);
+CREATE TABLE IF NOT EXISTS omie_vinculos(
+ id INTEGER PRIMARY KEY, documento INTEGER REFERENCES omie_documentos(id),
+ os TEXT REFERENCES os(os) ON DELETE CASCADE, evidencia TEXT, estado TEXT, versao INTEGER DEFAULT 1,
+ UNIQUE(documento,os)
+);
+CREATE INDEX IF NOT EXISTS omie_por_os ON omie_vinculos(os);
+"""
+
+
 def conectar(caminho: Path | str) -> sqlite3.Connection:
     if str(caminho) != ":memory:":
         Path(caminho).parent.mkdir(parents=True, exist_ok=True)
@@ -211,7 +242,7 @@ def conectar(caminho: Path | str) -> sqlite3.Connection:
 
 
 def criar(conn: sqlite3.Connection) -> None:
-    conn.executescript(ESQUEMA)
+    conn.executescript(ESQUEMA + RASTREIO)
     # Bancos criados antes de 26/11/2026 não têm visita_em: a coluna entra vazia e a próxima coleta preenche.
     if "visita_em" not in {r[1] for r in conn.execute("PRAGMA table_info(os)")}:
         conn.execute("ALTER TABLE os ADD COLUMN visita_em TEXT NOT NULL DEFAULT ''")

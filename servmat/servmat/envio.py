@@ -220,6 +220,9 @@ def solicitar(conn: sqlite3.Connection, cfg: ConfigEnvio, os_num: str, tipo: str
     agora = banco.agora()
     expirar_pendentes(conn)
     with banco.Transacao(conn):
+        if conn.execute("SELECT 1 FROM pedido_numeros WHERE os=? AND tipo=? LIMIT 1 OFFSET 1",
+                        (os_num, tipo)).fetchone():
+            raise SemItensParaEnvio("Há vários pedidos nesta rota. Confira antes de enviar.")
         chave = f"{acao}:{os_num}:{tipo}:{rodada}"
         ids, geracoes = [], []
         if texto is None:
