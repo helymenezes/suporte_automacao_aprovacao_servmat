@@ -123,7 +123,8 @@ def _referencias(conn, linha):
     if anterior:
         if tuple(anterior) == chave:
             return
-        conn.execute("UPDATE omie_vinculos SET estado='desatualizado', versao=versao+1 WHERE os=?", chave[:1])
+        conn.execute("UPDATE omie_vinculos SET estado='desatualizado', em=?, versao=versao+1 WHERE os=? "
+                     "AND estado<>'desatualizado'", (banco.agora(), chave[0]))
         banco.evento(conn, chave[0], "referencias_alteradas", "coleta")
     conn.execute("INSERT INTO referencias_auvo VALUES(?,?,?,?) ON CONFLICT(os) DO UPDATE SET "
                  "cliente_id=excluded.cliente_id, externo=excluded.externo, soulmv=excluded.soulmv", chave)

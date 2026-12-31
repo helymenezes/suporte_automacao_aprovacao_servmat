@@ -129,14 +129,15 @@ export interface LinhaPedido {
 }
 
 export type Leitura = { ultima_em: string | null; resumo: string; estado: string; em: string };
-export type VinculoOmie = { id: number; os: string; evidencia: string; estado: string; versao: number };
+export type VinculoOmie = { origem: string; em: string | null; decisao: string; id: number; os: string; evidencia: string; estado: string; versao: number };
 export type BuscaOmie = {
   leituras: { tipo: string; empresa: string; cliente: string; contrato: string; inicio: string; fim: string;
     estado: string; erro: string | null; quantidade: number | null; em: string; ultimo_sucesso: string | null;
     de: string | null; ate: string | null }[];
-  documentos: { id: number; empresa: string; cliente: string; contrato: string; tipo: string; codigo: string;
+  documentos: { id: number; leitura: number; contrato_compra: string | null; empresa: string; cliente: string; contrato: string; tipo: string; codigo: string;
     numero: string; pedido_pai: string; parceiro: string; atual: number; vinculos: VinculoOmie[] }[];
-  locais: { os: string; cliente: string; cliente_id: string | null; soulmv: string[]; numeros: string[] }[];
+  locais: { os: string; cliente: string; cliente_id: string | null; soulmv: string[]; numeros: string[];
+    observados: { numero: string; empresa: string; codigo: string; origem: string; em: string | null; atual: number }[] }[];
   truncado: boolean;
 };
 

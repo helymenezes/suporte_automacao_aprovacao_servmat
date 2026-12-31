@@ -33,7 +33,9 @@ async function chamar<T>(caminho: string, metodo = "GET", corpo?: unknown): Prom
 export type Acao = "aprovar" | "devolver" | "reprovar";
 
 export const api = {
-  buscarOmie: (termo: string) => chamar<BuscaOmie>("/api/omie/buscar", "POST", { termo }),
+  buscarOmie: (termo: string, pendentes = false) => chamar<BuscaOmie>("/api/omie/buscar", "POST", { termo, pendentes }),
+  associarOmie: (id: number, leitura: number, os: string) =>
+    chamar<{ ok: boolean }>("/api/omie/documentos/" + id + "/vinculos", "POST", { leitura, os }),
   revisarOmie: (id: number, versao: number, decisao: string) =>
     chamar<{ ok: boolean }>("/api/omie/vinculos/" + id, "POST", { versao, decisao }),
   eu: () => chamar<Usuario>("/api/eu"),

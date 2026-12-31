@@ -65,7 +65,13 @@ class EstadoLicao(BaseModel):
 
 
 class BuscaOmie(BaseModel):
+    pendentes: bool = False
     termo: str = Field(max_length=120)
+
+
+class InclusaoOmie(BaseModel):
+    leitura: int = Field(ge=1)
+    os: str = Field(pattern=r"^[0-9]{4,20}$")
 
 
 class RevisaoOmie(BaseModel):
@@ -410,9 +416,16 @@ def criar_app(cfg: Config) -> FastAPI:
         # POST local para não gravar identificadores na URL ou nos logs de acesso.
         conn.execute("BEGIN")
         try:
-            return observacao.buscar(conn, d.termo)
+            return observacao.buscar(conn, d.termo, d.pendentes)
         finally:
             conn.rollback()
+
+    @app.post("/api/omie/documentos/{documento}/vinculos")
+    def incluir_omie(documento: int, d: InclusaoOmie, u=Depends(admin),
+                     conn: sqlite3.Connection = Depends(conexao)):
+        if not observacao.incluir_manual(conn, documento, d.leitura, d.os, u["usuario"]):
+            raise HTTPException(409, "Confira a leitura, o cliente e os vínculos existentes desta OS.")
+        return {"ok": True}
 
     @app.post("/api/omie/vinculos/{identificador}")
     def revisar_omie(identificador: int, d: RevisaoOmie, u=Depends(admin),
